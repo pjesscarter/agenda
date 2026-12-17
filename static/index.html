@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#fbf9f4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#161614" media="(prefers-color-scheme: dark)">
-<script>['settings','openFollowups'].forEach(function(k){var v=localStorage.getItem('organizer.'+k);if(v&&!localStorage.getItem('agenda.'+k)){localStorage.setItem('agenda.'+k,v);}localStorage.removeItem('organizer.'+k);});try{var __t=(JSON.parse(localStorage.getItem('agenda.settings')||'{}').theme||'auto');if(__t==='light'||__t==='dark')document.documentElement.setAttribute('data-theme',__t);}catch(e){}</script>
+<script>['settings','openFollowups'].forEach(function(k){var v=localStorage.getItem('organizer.'+k);if(v&&!localStorage.getItem('agenda.'+k)){localStorage.setItem('agenda.'+k,v);}localStorage.removeItem('organizer.'+k);});try{var __s=JSON.parse(localStorage.getItem('agenda.settings')||'{}');var __t=(__s.theme||'auto');if(__t==='light'||__t==='dark')document.documentElement.setAttribute('data-theme',__t);if(__s.look==='alternate')document.documentElement.setAttribute('data-look','alternate');}catch(e){}</script>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/static/tutorial/tutorial.css">
 <script src="/static/vendor/Sortable.min.js"></script>
@@ -3142,6 +3142,7 @@
 
   /* The miniature board */
 </style>
+<link rel="stylesheet" href="/static/alternate.css">
 </head>
 <body>
 <header id="topbar">
@@ -3154,10 +3155,14 @@
     <div id="header-tray">
     <button id="pulse-btn" class="btn-icon" type="button"
             aria-label="Agenda Pulse" title="Agenda Pulse">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      <svg class="look-icon-classic" viewBox="0 0 24 24" fill="none" stroke="currentColor"
            stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
         <path d="M12 3l1.5 5.5L19 10l-5.5 1.5L12 17l-1.5-5.5L5 10l5.5-1.5L12 3z"/>
         <path d="M19 3l.75 2.25L22 6l-2.25.75L19 9l-.75-2.25L16 6l2.25-.75L19 3z"/>
+      </svg>
+      <svg class="look-icon-alternate" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 12h4l3-8 4 16 3-8h4"/>
       </svg>
     </button>
     <button id="activity-btn" class="btn-icon" type="button"
@@ -3353,6 +3358,11 @@
       <button data-theme-btn="dark">Dark</button>
     </div>
     <p class="settings-hint">Auto follows your device's dark/light setting.</p>
+    <div class="theme-control" id="setting-look" style="margin-top:12px">
+      <button type="button" data-look-btn="classic">Classic</button>
+      <button type="button" data-look-btn="alternate">Alternate</button>
+    </div>
+    <p class="settings-hint">Alternate uses neutral grey surfaces, one sans-serif typeface and a blue accent. Saved on this device only, like the theme.</p>
   </div>
 </aside>
 <div id="settings-backdrop" class="hidden"></div>
@@ -3561,9 +3571,13 @@ let _serverSettings = { daily_goal: 10, vel_goal: 1, retire_hours: 24 };
 let _syncSettingsPaneInputs = null;
 
 function loadSettings() {
-  let theme = 'auto';
-  try { theme = JSON.parse(localStorage.getItem('agenda.settings') || '{}').theme || 'auto'; } catch {}
-  return { ..._serverSettings, theme };
+  let theme = 'auto', look = 'classic';
+  try {
+    const local = JSON.parse(localStorage.getItem('agenda.settings') || '{}');
+    theme = local.theme || 'auto';
+    look = local.look === 'alternate' ? 'alternate' : 'classic';
+  } catch {}
+  return { ..._serverSettings, theme, look };
 }
 
 function saveSettings(s) {
@@ -3571,9 +3585,10 @@ function saveSettings(s) {
   try {
     const local = JSON.parse(localStorage.getItem('agenda.settings') || '{}');
     local.theme = s.theme || 'auto';
+    local.look = s.look === 'alternate' ? 'alternate' : 'classic';
     localStorage.setItem('agenda.settings', JSON.stringify(local));
   } catch {
-    localStorage.setItem('agenda.settings', JSON.stringify({ theme: s.theme || 'auto' }));
+    localStorage.setItem('agenda.settings', JSON.stringify({ theme: s.theme || 'auto', look: s.look === 'alternate' ? 'alternate' : 'classic' }));
   }
   // Sync the server settings: update cache immediately, then PATCH in background.
   const patch = {
@@ -7670,7 +7685,8 @@ function _renderNotesList(listEl, pending, setPending, editingRef, setEditing) {
         const meta = document.createElement('div');
         meta.className = 'note-entry-meta';
         const tsStr = ts ? new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'legacy';
-        meta.textContent = `${author === 'agent' ? '🤖 agent' : '👤 you'} · ${tsStr}`;
+        const plain = document.documentElement.dataset.look === 'alternate';
+        meta.textContent = `${author === 'agent' ? (plain ? 'Agent' : '🤖 agent') : (plain ? 'You' : '👤 you')} · ${tsStr}`;
         entryEl.appendChild(meta);
       }
       const body = document.createElement('div');
@@ -9026,6 +9042,20 @@ function scrollToCompletedTodo(todo, project) {
     await reload();
   }));
 
+  const lookBtns = document.querySelectorAll('[data-look-btn]');
+  function applyLook(look) {
+    if (look === 'alternate') document.documentElement.setAttribute('data-look', 'alternate');
+    else document.documentElement.removeAttribute('data-look');
+    lookBtns.forEach(b => b.classList.toggle('active', b.dataset.lookBtn === look));
+  }
+  lookBtns.forEach(b => b.addEventListener('click', () => {
+    const s = loadSettings();
+    s.look = b.dataset.lookBtn;
+    saveSettings(s);
+    applyLook(s.look);
+    render();  // note meta labels depend on the look
+  }));
+
   function applyTheme(theme) {
     if (theme === 'light' || theme === 'dark') {
       document.documentElement.setAttribute('data-theme', theme);
@@ -9042,6 +9072,7 @@ function scrollToCompletedTodo(todo, project) {
     velInput.value     = s.vel_goal;
     retireInput.value  = s.retire_hours;
     applyTheme(s.theme); // sync button highlights to current saved state
+    applyLook(s.look);
     applyPointsLabels();
     applyBoardSortButtons();
     pane.classList.remove('hidden');
@@ -9109,6 +9140,7 @@ function scrollToCompletedTodo(todo, project) {
   // Apply saved theme on boot; seed inputs in case pane is opened before change fires.
   const _bootSettings = loadSettings();
   applyTheme(_bootSettings.theme);
+  applyLook(_bootSettings.look);
   velInput.value     = _bootSettings.vel_goal;
   retireInput.value  = _bootSettings.retire_hours;
 })();

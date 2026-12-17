@@ -1,0 +1,260 @@
+/* Alternate look: an optional alternative to the classic paper style.
+   Settings > Appearance > Style. Every rule is scoped to
+   :root[data-look="alternate"], so the classic look is untouched when it is off.
+   Neutral grey surfaces, one sans family with a mono partner for figures,
+   and a single blue accent. Muted text meets 4.5:1 on every surface. */
+
+/* The Pulse button carries two icons; each look shows its own. */
+.look-icon-alternate { display: none; }
+:root[data-look="alternate"] #pulse-btn .look-icon-classic { display: none; }
+:root[data-look="alternate"] #pulse-btn .look-icon-alternate { display: block; }
+
+:root[data-look="alternate"] {
+  --bg:           #f5f5f4;
+  --bg-elevated:  #ffffff;
+  --bg-hover:     #ededec;
+  --bg-row:       #fafafa;
+  --border:       #dededc;
+  --border-soft:  #ebebea;
+  --text:         #18181b;
+  --text-muted:   #56575c;
+  --text-faint:   #6a6b70;
+  --accent:       #2d58b8;
+  --accent-soft:  #e9effb;
+  --link:         #2d58b8;
+  --link-hover:   #1f448f;
+  --blocker-bg:   #fbefed;
+  --blocker-bar:  #b42318;
+  --green:        #3d7f4c;
+  --inprogress-color: #2d58b8;
+  --inprogress-bg:    #eef3fc;
+  --inprogress-bar:   #2d58b8;
+  --flagged-color:    #b4530f;
+  --flagged-bg:       #fcf3ea;
+  --flagged-bar:      #b4530f;
+  --running-color:    #0f7d75;
+  --running-bg:       #ebf6f4;
+  --running-bar:      #0f7d75;
+  --review-color:     #8a6a00;
+  --review-bg:        #f9f4e2;
+  --review-bar:       #a8820a;
+  --suggested-bar:    #8a8f98;
+  --shadow:       0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 12px rgba(0, 0, 0, 0.04);
+  --shadow-card:  0 1px 2px rgba(0, 0, 0, 0.05);
+
+  --radius:       12px;
+  --radius-sm:    8px;
+  --card-min-h:   0px;
+
+  --serif: var(--sans);
+  --mono:  ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-look="alternate"]:not([data-theme="light"]) {
+    --bg:           #141415;
+    --bg-elevated:  #1c1c1e;
+    --bg-hover:     #262628;
+    --bg-row:       #18181a;
+    --border:       #303033;
+    --border-soft:  #262628;
+    --text:         #ececed;
+    --text-muted:   #a4a4a9;
+    --text-faint:   #8c8c92;
+    --accent:       #93b2f4;
+    --accent-soft:  #1d2639;
+    --link:         #a9c2f7;
+    --link-hover:   #d3e0fb;
+    --blocker-bg:   #2b1a19;
+    --blocker-bar:  #ec6a5e;
+    --green:        #6fbf7f;
+    --inprogress-color: #93b2f4;
+    --inprogress-bg:    #1a2232;
+    --inprogress-bar:   #93b2f4;
+    --flagged-color:    #e08a3c;
+    --flagged-bg:       #2a1d11;
+    --flagged-bar:      #e08a3c;
+    --running-color:    #45b8ae;
+    --running-bg:       #10221f;
+    --running-bar:      #45b8ae;
+    --review-color:     #d1a83a;
+    --review-bg:        #272010;
+    --review-bar:       #c49a2c;
+    --suggested-bar:    #7d838c;
+    --shadow:       0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.3);
+    --shadow-card:  none;
+  }
+}
+:root[data-look="alternate"][data-theme="dark"] {
+  --bg:           #141415;
+  --bg-elevated:  #1c1c1e;
+  --bg-hover:     #262628;
+  --bg-row:       #18181a;
+  --border:       #303033;
+  --border-soft:  #262628;
+  --text:         #ececed;
+  --text-muted:   #a4a4a9;
+  --text-faint:   #8c8c92;
+  --accent:       #93b2f4;
+  --accent-soft:  #1d2639;
+  --link:         #a9c2f7;
+  --link-hover:   #d3e0fb;
+  --blocker-bg:   #2b1a19;
+  --blocker-bar:  #ec6a5e;
+  --green:        #6fbf7f;
+  --inprogress-color: #93b2f4;
+  --inprogress-bg:    #1a2232;
+  --inprogress-bar:   #93b2f4;
+  --flagged-color:    #e08a3c;
+  --flagged-bg:       #2a1d11;
+  --flagged-bar:      #e08a3c;
+  --running-color:    #45b8ae;
+  --running-bg:       #10221f;
+  --running-bar:      #45b8ae;
+  --review-color:     #d1a83a;
+  --review-bg:        #272010;
+  --review-bar:       #c49a2c;
+  --suggested-bar:    #7d838c;
+  --shadow:       0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.3);
+  --shadow-card:  none;
+}
+
+/* ---- Browser surfaces ---- */
+:root[data-look="alternate"] body { caret-color: var(--accent); }
+:root[data-look="alternate"] ::selection {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+:root[data-look="alternate"] :is(button, a, summary, [role="button"], [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---- Type: one family, weights 400 to 600, sentence case ---- */
+:root[data-look="alternate"] #title {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+:root[data-look="alternate"] .row-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+:root[data-look="alternate"] .card-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.35;
+}
+:root[data-look="alternate"] :is(
+  .native-insight-kind, .meeting-trash-head, .meeting-block h3, .others-toggle,
+  .followups-toggle, .modal-body label, .usage-table th, .usage-section-title,
+  .pace-group-label, .pace-window
+) {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+}
+:root[data-look="alternate"] :is(
+  .accomplishment-popover-date, .accomplishment-project-name, .activity-status,
+  .native-insight-kind, .native-insight-title, .card-deadline.overdue
+) {
+  font-weight: 600;
+}
+
+/* Figures and meta in mono: counts, dates, ids */
+:root[data-look="alternate"] :is(
+  .row-count, .card-deadline, .card-deadline-blank, .card-search-count, .todo-id-label
+) {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+:root[data-look="alternate"] .row-count { font-size: 12px; color: var(--text-faint); }
+:root[data-look="alternate"] .card-deadline-blank { font-style: normal; font-size: 12px; }
+:root[data-look="alternate"] .todo.owned > .todo-text { font-style: normal; }
+
+/* ---- Layout: stage rows on a 4px rhythm ---- */
+:root[data-look="alternate"] .row { margin-bottom: 32px; }
+:root[data-look="alternate"] .row-header {
+  gap: 8px;
+  padding: 0 28px 8px;
+}
+:root[data-look="alternate"] .row-track {
+  gap: 16px;
+  padding: 8px 28px 16px;
+}
+
+/* ---- Cards: hairline, no fixed height, quiet hover ---- */
+:root[data-look="alternate"] .card {
+  box-shadow: var(--shadow-card);
+  border-color: var(--border-soft);
+  transition: box-shadow .15s cubic-bezier(0.22, 1, 0.36, 1), border-color .15s cubic-bezier(0.22, 1, 0.36, 1);
+}
+:root[data-look="alternate"] .card:hover {
+  border-color: var(--border);
+  box-shadow: var(--shadow);
+}
+:root[data-look="alternate"] .card-header { padding: 16px 16px 12px; }
+
+/* Header actions sit in one row beside the title, with 28px targets */
+:root[data-look="alternate"] .card-header-btns {
+  grid-row: 1;
+  flex-direction: row;
+  gap: 0;
+  margin: -6px -6px 0 0;
+}
+:root[data-look="alternate"] :is(.card-ctx-btn, .card-refresh-btn, .card-search-btn) {
+  padding: 6px;
+  border-radius: 6px;
+  color: var(--text-faint);
+}
+:root[data-look="alternate"] :is(.card-ctx-btn, .card-refresh-btn, .card-search-btn):hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* "New project" is a short dashed slot, not a full card */
+:root[data-look="alternate"] .card.add-card {
+  min-height: 112px;
+  border-color: var(--border);
+  color: var(--text-faint);
+}
+:root[data-look="alternate"] .card.add-card:hover {
+  color: var(--text-muted);
+  border-color: var(--text-faint);
+  background: var(--bg-elevated);
+}
+
+/* ---- Status rows: tint and check color carry the state, no side bars ---- */
+:root[data-look="alternate"] .card .todo:not(.completed) {
+  border-left-width: 0;
+  padding-left: 14px;
+}
+:root[data-look="alternate"] .todo-brief { border-left-width: 0; }
+
+/* ---- Later toggle ---- */
+:root[data-look="alternate"] .followups-toggle {
+  font-size: 13px;
+  padding: 12px 16px;
+  color: var(--text-faint);
+}
+
+/* ---- Heatmap: the day-by-day record of work, drawn in the accent ---- */
+:root[data-look="alternate"] .heatmap-dot {
+  background: color-mix(in srgb,
+    var(--accent) calc(var(--dot-intensity, 0) * 100%),
+    var(--border));
+}
+:root[data-look="alternate"] .heatmap-dot.hm-goal-met::after {
+  background: color-mix(in srgb, var(--accent) 60%, black);
+}
+
+/* Completed todos recede through color, not opacity, so they stay readable */
+:root[data-look="alternate"] .todo.completed { opacity: 1; }
+:root[data-look="alternate"] .todo.completed .todo-text { color: var(--text-faint); }
+
+:root[data-look="alternate"] .accomplishment-project-meta {
+  font-family: var(--mono);
+  font-size: 11px;
+}
