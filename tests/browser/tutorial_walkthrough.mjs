@@ -518,8 +518,32 @@ async function walkAll() {
       fail(err.message);
       return;
     }
+    if (!backChecked && !(await backAndNext(s))) return;
   }
   fail('walkthrough took too long');
+}
+
+// Back to a step already done must stay there, not bounce forward because
+// its condition still holds; Next then returns. Checked until one step was
+// held that way.
+let backChecked = false;
+async function backAndNext(s) {
+  const n = await snap();
+  if (!n || n.phase !== 'step' || n.chapter !== s.chapter || n.index !== s.index + 1) return true;
+  const key = `${s.chapter}.${s.step}`;
+  await tut('back');
+  await sleep(1500);
+  const b = await snap();
+  if (!b || b.phase !== 'step' || b.chapter !== s.chapter || b.step !== s.step) {
+    fail(`Back from ${n.chapter}.${n.step} did not stay on ${key} (now ${b && b.phase} ${b && b.chapter}.${b && b.step})`);
+    return false;
+  }
+  if (b.hold) { backChecked = true; await shot(`${key.replace('.', '-')}-back`); }
+  try {
+    await tut('next');
+    await waitFor(async () => { const m = await snap(); return m && m.phase === 'step' && m.step === n.step; }, 6000, `Next from revisited ${key}`);
+  } catch (err) { fail(err.message); return false; }
+  return true;
 }
 
 async function replayFromMap() {

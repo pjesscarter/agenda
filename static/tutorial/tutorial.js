@@ -45,6 +45,7 @@
     stepStarted: 0, records: [], log: [],
     missingSince: 0, missing: false,
     advancing: false, raf: 0, poll: 0, idleTimer: 0,
+    reached: 0, hold: false,           // furthest step this chapter; a revisited step already done
     showMe: false, menuOpen: false,
     cardHost: null, renderedKey: '',
     lastSpot: null, offered: false,
@@ -301,9 +302,13 @@
   }
 
   function check() {
-    if (T.phase !== 'step' || T.advancing) return;
+    if (T.phase !== 'step' || T.advancing || T.entering) return;
     const step = T.steps[T.idx];
-    if (step && step.completeOn && stepDone(step)) { succeed(); return; }
+    if (step && step.completeOn) {
+      const done = stepDone(step);
+      if (T.hold && !done) T.hold = false;   // undone: doing it again counts
+      if (done && !T.hold) { succeed(); return; }
+    }
     // Placeholders ({row:empty}, counts) can change under a step: keep the
     // words in step with the ring.
     renderCard();
@@ -735,6 +740,10 @@
     }
   }
 
+  // A step the learner already passed and came back to: Next moves on
+  // without doing it again.
+  function revisited() { return T.idx < T.reached; }
+
   function buildStep(host, step) {
     // `countIf`: a step that only runs on some boards (effort points on, say)
     // counts toward "3 / 9" only there, so the count never jumps a number.
@@ -748,7 +757,7 @@
     if (step.completeOn) {
       const kind = (step.show && step.show.do) || 'click';
       const glyph = { click: 'click', type: 'type', drag: 'drag', hold: 'hold', key: 'key', look: 'look' }[kind] || 'click';
-      host.append(h('div', { class: 'tut-do waiting', 'data-tut': 'do' },
+      host.append(h('div', { class: T.hold ? 'tut-do' : 'tut-do waiting', 'data-tut': 'do' },
         h('span', { class: 'glyph', html: GLYPHS[glyph] }),
         h('span', { html: T.viaMore ? 'Click <b>…</b> at the top right to show the buttons' : resolve(step.doThis || 'Try it', true) })));
     }
@@ -761,7 +770,7 @@
       h('span', { class: 'tut-spacer' }),
       step.completeOn && step.show && T.showMe && host === card
         ? h('button', { class: 'tut-btn showme', type: 'button', 'data-tut': 'showme', onclick: playShowMe }, 'Show me') : null,
-      step.completeOn
+      step.completeOn && !revisited()
         ? h('button', { class: 'tut-btn quiet', type: 'button', 'data-tut': 'skip', onclick: () => next('skipped') }, 'Skip step')
         : h('button', { class: 'tut-btn primary', type: 'button', 'data-tut': 'next', onclick: () => next('next') }, T.idx === n - 1 ? 'Finish' : 'Next')));
   }
@@ -925,7 +934,7 @@
     if (e.metaKey || e.ctrlKey || e.altKey || editable(e.target) || topModal()) return;
     if (T.phase === 'step') {
       const step = T.steps[T.idx];
-      if (!step.completeOn && (e.key === 'Enter' || e.key === 'ArrowRight')) { e.preventDefault(); next('next'); }
+      if ((!step.completeOn || revisited()) && (e.key === 'Enter' || e.key === 'ArrowRight')) { e.preventDefault(); next('next'); }
       else if (e.key === 'ArrowLeft' && T.idx > 0) { e.preventDefault(); back(); }
     } else if ((T.phase === 'done' || T.phase === 'finished') && e.key === 'Enter') {
       e.preventDefault();
@@ -1029,13 +1038,14 @@
     }
   }
 
-  async function enterStep(i) {
+  async function enterStep(i, dir) {
     clearTimeout(T.idleTimer);
     T.idx = i;
     T.phase = 'step';
     T.missing = false; T.missingSince = 0; T.showMe = false; T.menuOpen = false; T.lastTarget = null;
     T.stepStarted = performance.now();
     T.entering = true;   // until onStart and `when` have run; the step isn't shown yet
+    T.hold = false;
     const step = T.steps[i];
     T.progress.current = { chapter: T.chapter.id, step: step.id };
     saveProgress();
@@ -1044,10 +1054,18 @@
     if (T.idx !== i || T.phase !== 'step') return;
     if (step.when && !evalJs(step.when)) {
       note('stepSkipped', { step: step.id, reason: 'when' });
+      // Going back past a step that doesn't apply keeps going back, or Back
+      // would land on the step it just left.
+      if (dir === 'back' && i > 0) return enterStep(i - 1, 'back');
       return advanceFrom(i, 'when');
     }
     T.entering = false;
     T.stepStarted = performance.now();
+    // A step the learner already passed (they came back to it) whose state
+    // condition still holds would complete at once and bounce them forward.
+    // Hold it until they press Next, or undo and redo the action.
+    T.hold = i < T.reached && stepDone(step);
+    T.reached = Math.max(T.reached, i);
     renderCard(true);
     if (step.completeOn && step.show) {
       T.idleTimer = setTimeout(() => { if (T.phase === 'step' && T.idx === i) { T.showMe = true; renderCard(true); } }, IDLE_HINT_MS);
@@ -1079,7 +1097,7 @@
   }
   function back() {
     if (T.phase !== 'step' || T.idx === 0) return;
-    enterStep(T.idx - 1);
+    enterStep(T.idx - 1, 'back');
   }
 
   function finishChapter(skipped) {
@@ -1112,6 +1130,7 @@
     T.steps = chapter.steps.slice();
     if (!resuming) T.made = { todo: [], project: [] };
     T.marks = {};
+    T.reached = 0;
     note('chapter', { chapter: id });
     closeBoardOverlays();
     loop();
@@ -1291,7 +1310,7 @@
         phase: T.phase === 'step' && T.entering ? 'entering' : T.phase, made: { todo: T.made.todo.slice(), project: T.made.project.slice() },
         chapter: T.chapter && T.chapter.id, step: T.phase === 'step' && step ? step.id : null,
         index: T.idx, total: T.steps.length, missing: T.missing, showMe: T.showMe,
-        waiting: !!(step && step.completeOn), docked: T.cardHost === dock && !!dock.isConnected,
+        waiting: !!(step && step.completeOn), hold: T.hold, docked: T.cardHost === dock && !!dock.isConnected,
         completed: T.progress.completed.slice(),
       };
     },
