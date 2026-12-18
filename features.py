@@ -92,6 +92,19 @@ FEATURES: tuple[Feature, ...] = (
         contributors=("willschulz",),
         tutorial="web:sensitive-meetings",
     ),
+    Feature(
+        key="custom_style",
+        label="Custom style",
+        summary="Restyle the board with your own CSS, or ask your agent to: colours, fonts, "
+                "sizes, corners. Every change can be undone.",
+        kind="bool",
+        default=False,
+        scope="board",
+        stage="labs",
+        doc="custom_style.md",
+        contributors=("willschulz", "pjesscarter"),
+        tutorial="web:custom-style",
+    ),
 )
 
 

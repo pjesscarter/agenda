@@ -486,6 +486,19 @@
   .feature-doc-body p, .feature-doc-body ul, .feature-doc-body ol { margin: 0 0 8px; }
   .feature-doc-body ul, .feature-doc-body ol { padding-left: 20px; }
   .feature-doc-body code { font-size: 12px; }
+  /* Custom style (Labs switch custom_style; static/custom_style.js) */
+  #setting-custom-style[hidden] { display: none; }
+  #setting-custom-style { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
+  #setting-custom-style .custom-style-title { font-size: 12px; font-weight: 600; color: var(--text-muted); }
+  #custom-style-css {
+    width: 100%; min-height: 140px; resize: vertical; padding: 6px 8px; box-sizing: border-box;
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.45;
+    border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text);
+  }
+  .custom-style-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  #custom-style-status:empty { display: none; }
+  .custom-style-ask { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm);
+    background: var(--accent-soft); color: var(--text); font-size: 12px; line-height: 1.45; }
   /* Theme segment control */
   .theme-control {
     display: flex;
@@ -1057,7 +1070,7 @@
   }
   .row-title {
     font-family: var(--serif);
-    font-size: 17px;
+    font-size: var(--row-title-size, 17px);
     font-weight: 600;
     letter-spacing: -0.005em;
     color: var(--text);
@@ -1072,7 +1085,7 @@
     flex-wrap: nowrap;
     overflow-x: auto;
     overflow-y: visible;
-    gap: 14px;
+    gap: var(--card-gap, 14px);
     padding: 8px 28px 14px;
     scroll-snap-type: x proximity;
     scroll-padding-left: 28px;
@@ -1253,7 +1266,7 @@
   .card-title {
     grid-column: 1;
     font-family: var(--serif);
-    font-size: 18px;
+    font-size: var(--card-title-size, 18px);
     font-weight: 600;
     letter-spacing: -0.01em;
     color: var(--text);
@@ -1719,7 +1732,7 @@
   }
 
   .todo-text {
-    font-size: 14px;
+    font-size: var(--todo-size, 14px);
     line-height: 1.4;
     color: var(--text);
     word-break: break-word;
@@ -3187,6 +3200,8 @@
   /* The miniature board */
 </style>
 <link rel="stylesheet" href="/static/alternate.css">
+<!-- Custom style (Labs): adds the board's own CSS only while its switch is on. -->
+<script src="/static/custom_style.js"></script>
 </head>
 <body>
 <header id="topbar">
@@ -3420,6 +3435,21 @@
       <button type="button" data-look-btn="alternate">Alternate</button>
     </div>
     <p class="settings-hint">Alternate uses neutral grey surfaces, one sans-serif typeface and a blue accent. Saved on this device only, like the theme.</p>
+    <!-- Custom style (Labs switch custom_style): shown while it's on; renderCustomStyle(). -->
+    <div id="setting-custom-style" hidden>
+      <span class="custom-style-title">Custom style</span>
+      <p class="custom-style-ask" id="custom-style-ask">Ask your agent, for example <i>“make my Agenda board calmer, with smaller titles”</i>. With Agenda’s MCP tools it writes this style for you, and <b>Undo</b> takes back any change.</p>
+      <textarea id="custom-style-css" spellcheck="false" aria-label="Custom style CSS"
+        placeholder="/* Or write CSS yourself, for example */&#10;:root[data-custom-style][data-scheme] {&#10;  --radius: 4px;&#10;  --accent: #2d6a4f;&#10;}"></textarea>
+      <div class="custom-style-actions">
+        <button type="button" class="rows-btn small primary" id="custom-style-apply">Apply</button>
+        <button type="button" class="rows-btn small" id="custom-style-revert">Revert</button>
+        <button type="button" class="rows-btn small" id="custom-style-undo">Undo</button>
+        <button type="button" class="rows-btn small ghost" id="custom-style-clear">Clear</button>
+      </div>
+      <p class="settings-hint" id="custom-style-status" role="status"></p>
+      <p class="settings-hint" id="custom-style-rescue">For the whole board on this Mac, light and dark. If a style ever hides Settings, press <kbd>Esc</kbd> three times quickly: it’s paused until the style changes.</p>
+    </div>
   </div>
   <!-- The Mac app's own settings: shown only inside the Mac app (the
        agendaSettings bridge); filled by refreshThisMac(). -->
@@ -3670,6 +3700,9 @@ let _serverSettings = { daily_goal: 10, vel_goal: 1, retire_hours: 24 };
 
 // Assigned by the settings-pane IIFE; called by reload() when server settings change.
 let _syncSettingsPaneInputs = null;
+// Assigned by the settings-pane IIFE; called whenever feature switches change
+// (and so after every live reload): puts the custom style on the page.
+let _renderCustomStyle = null;
 
 // Feature switches registered in features.py, as GET /api/features returns
 // them. Populated by reload(). Read a switch with agendaFeature(key).
@@ -3725,6 +3758,7 @@ function renderFeatureSettings() {
     group.hidden = items.length === 0;
     list.replaceChildren(...items.map(renderFeatureRow));
   }
+  if (typeof _renderCustomStyle === 'function') _renderCustomStyle();
 }
 
 // Settings in one place: inside the Mac app, window.webkit.messageHandlers.agendaSettings answers
@@ -9375,6 +9409,111 @@ function scrollToCompletedTodo(todo, project) {
     applyLook(s.look);
     render();  // note meta labels depend on the look
   }));
+
+  // Custom style (Labs switch custom_style; static/custom_style.js applies it,
+  // custom_style.py stores it). The style lives in the board's database, so
+  // the user's agent can change it too (MCP set_style): every live reload
+  // fetches it again and puts any new version on the page.
+  const CS = window.AgendaCustomStyle;
+  const csBox = document.getElementById('setting-custom-style');
+  const csArea = document.getElementById('custom-style-css');
+  const csStatus = document.getElementById('custom-style-status');
+  const csUndo = document.getElementById('custom-style-undo');
+  let csServer = null;   // the style as /api/style last returned it
+  let csDirty = false;   // the box holds edits not applied yet
+  let csNote = '';       // what the last action did (removed rules, an error)
+  let csFetchSeq = 0;
+  function customStyleOn() { return !!CS && agendaFeature(CS.FEATURE_KEY) === true; }
+  function csAgo(iso) {
+    const t = Date.parse(iso || '');
+    if (!t) return '';
+    const min = Math.round((Date.now() - t) / 60000);
+    if (min < 1) return 'just now';
+    if (min < 60) return `${min} min ago`;
+    const h = Math.round(min / 60);
+    return h < 24 ? `${h} h ago` : new Date(t).toLocaleDateString();
+  }
+  function csRemovedNote(dropped) {
+    if (!dropped || !dropped.length) return '';
+    const whys = [...new Set(dropped.map(d => d.why))].join('; ');
+    return `${dropped.length} part${dropped.length === 1 ? '' : 's'} removed: ${whys}.`;
+  }
+  function csShowStatus() {
+    if (!csStatus) return;
+    const parts = [];
+    if (csServer && csServer.css && CS.safeMode()) {
+      parts.push('Paused (Esc \u00d73). It comes back when the style changes or you press Apply.');
+    }
+    if (csNote) parts.push(csNote);
+    else if (csDirty) parts.push('Not applied yet.');
+    else if (csServer && csServer.version) {
+      const who = csServer.source === 'agent' ? 'Changed by your agent' : 'Changed here';
+      parts.push(`${who} ${csAgo(csServer.created_at)}${csServer.summary ? ': ' + csServer.summary : ''}.`);
+    }
+    csStatus.textContent = parts.join(' ');
+    if (csUndo) csUndo.disabled = !(csServer && csServer.version);
+  }
+  function csTake(st, fromAction) {
+    const changed = !csServer || st.version !== csServer.version;
+    csServer = st;
+    CS.apply(true, st);
+    if (fromAction || !csDirty) {
+      csArea.value = st.css || '';
+      csDirty = false;
+    } else if (changed) {
+      csNote = 'The style changed while you were editing: Revert shows the new one, Apply replaces it with yours.';
+    }
+    csShowStatus();
+  }
+  async function renderCustomStyle() {
+    if (!csBox) return;
+    const on = customStyleOn();
+    csBox.hidden = !on;
+    if (!on) {
+      if (CS) CS.apply(false);
+      csServer = null;
+      return;
+    }
+    const seq = ++csFetchSeq;
+    let st;
+    try { st = await api('GET', '/api/style'); } catch { return; }
+    if (seq !== csFetchSeq || !customStyleOn()) return;
+    csTake(st, false);
+  }
+  async function csWrite(method, path, body, note) {
+    try {
+      const st = await api(method, path, body);
+      csNote = note(st);
+      csTake(st, true);
+    } catch (err) {
+      csNote = String(err.message || err).replace(/^[A-Z]+ \S+ -> \d+: /, '');
+      csShowStatus();
+    }
+  }
+  if (csBox) {
+    csArea.addEventListener('input', () => { csDirty = true; csNote = ''; csShowStatus(); });
+    csArea.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); document.getElementById('custom-style-apply').click(); }
+    });
+    document.getElementById('custom-style-apply').addEventListener('click', () => {
+      CS.setSafeMode(false);  // Apply is also the way back from Esc ×3
+      csWrite('PUT', '/api/style', { css: csArea.value, summary: 'Edited in Settings', source: 'app' },
+        st => csRemovedNote(st.dropped) || (st.changed ? '' : 'No change.'));
+    });
+    document.getElementById('custom-style-revert').addEventListener('click', () => {
+      csDirty = false;
+      csNote = '';
+      csArea.value = (csServer && csServer.css) || '';
+      csShowStatus();
+    });
+    csUndo.addEventListener('click', () => csWrite('POST', '/api/style/revert', { source: 'app' },
+      st => st.reverted_to ? `Back to version ${st.reverted_to}.` : 'Back to no custom style.'));
+    document.getElementById('custom-style-clear').addEventListener('click', () =>
+      csWrite('PUT', '/api/style', { css: '', summary: 'Cleared', source: 'app' },
+        () => 'Cleared. Undo brings it back.'));
+    document.addEventListener('agenda:custom-style-paused', csShowStatus);
+  }
+  _renderCustomStyle = renderCustomStyle;
 
   function applyTheme(theme) {
     if (theme === 'light' || theme === 'dark') {
