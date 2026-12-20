@@ -842,6 +842,55 @@
           "padding": 3
         }
       ]
+    },
+    {
+      "id": "suggest-instructions",
+      "feature": "suggest_instructions",
+      "title": "Suggest instructions",
+      "summary": "Let a model on this Mac draft what to tell the agent.",
+      "wrapUp": "Grey text is only an offer. Nothing is sent unless you accept it and press send.",
+      "steps": [
+        {
+          "id": "open",
+          "reveal": true,
+          "onStart": [
+            "close",
+            "top"
+          ],
+          "anchor": ".todo .todo-agents",
+          "keepClear": ".card",
+          "placement": "right",
+          "title": "Open the form",
+          "body": "Suggestions appear in the form each agent button opens. Nothing starts yet.",
+          "doThis": "Hover a todo and click an agent",
+          "missingHint": "This needs a todo, and <b>Start with Claude or Codex</b> switched on in Settings. Then come back with <b>Show me</b>.",
+          "completeOn": "appear:#agent-start-modal[open]",
+          "show": {
+            "do": "click"
+          },
+          "allowOutside": true,
+          "padding": 2
+        },
+        {
+          "id": "box",
+          "anchor": "#agent-start-instructions",
+          "title": "Tab accepts",
+          "body": "Grey text here is a suggestion: <kbd>Tab</kbd> accepts it, typing replaces it. Pause mid-sentence and it offers an ending. It's a guess, so read it first. Empty? Open Ollama, or the model had nothing to add.",
+          "padding": 4
+        },
+        {
+          "id": "send",
+          "anchor": "#agent-start-cancel",
+          "title": "That's all",
+          "body": "Choose which model writes suggestions in Settings, under this switch.",
+          "doThis": "Click <b>Cancel</b>",
+          "completeOn": "gone:#agent-start-modal[open]",
+          "show": {
+            "do": "click"
+          },
+          "padding": 3
+        }
+      ]
     }
   ]
 }

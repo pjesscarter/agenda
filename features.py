@@ -118,6 +118,19 @@ FEATURES: tuple[Feature, ...] = (
         contributors=("pjesscarter",),
         tutorial="web:start-with-agent",
     ),
+    Feature(
+        key="suggest_instructions",
+        label="Suggest instructions",
+        summary="Drafts your instructions when you start an agent on a todo, in grey, for you to "
+                "accept or ignore. Needs Start with Claude or Codex, and the free Ollama app on this Mac.",
+        kind="bool",
+        default=False,
+        scope="board",
+        stage="labs",
+        doc="suggest_instructions.md",
+        contributors=("pjesscarter",),
+        tutorial="web:suggest-instructions",
+    ),
 )
 
 

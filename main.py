@@ -48,6 +48,7 @@ import meeting_crypto_trial
 import meeting_drop
 import meeting_shred
 import meeting_store
+import suggest
 import sync_recovery
 import sync_tombstones
 import todo_structure
@@ -4347,6 +4348,47 @@ async def start_agent(todo_id: int, payload: AgentStartOpen):
     if done.returncode != 0:
         raise HTTPException(502, f"macOS couldn't open {agent.label}. Copy the prompt instead.")
     return {"opened": payload.step, "agent": agent.key}
+
+
+# Suggested instructions (Labs switch suggest_instructions; suggest.py)
+
+class AgentStartSuggest(BaseModel):
+    model: str = Field("", max_length=200)
+    folder: Optional[str] = Field(None, max_length=4096)
+    typed: str = Field("", max_length=suggest.MAX_TYPED)
+
+
+def _require_suggestions() -> None:
+    if features.effective_value(db.get_conn(), "suggest_instructions") is not True:
+        raise HTTPException(404, "Suggest instructions is off. Turn it on in Settings, under Labs.")
+
+
+@app.get("/api/suggest/models")
+async def suggest_models():
+    """Models installed in Ollama that run on this Mac, and the one used by default."""
+    _require_suggestions()
+    installed = await asyncio.to_thread(suggest.models)
+    return {"models": installed, "default": suggest.default_model(installed)}
+
+
+@app.post("/api/todos/{todo_id}/agent-start/suggest")
+async def agent_start_suggest(todo_id: int, payload: AgentStartSuggest):
+    """One draft instruction from a local model. Empty when there's none to offer."""
+    _require_suggestions()
+    todo, project = _agent_start_context(todo_id)
+    installed = await asyncio.to_thread(suggest.models)
+    model = payload.model if payload.model in installed else suggest.default_model(installed)
+    if model is None:
+        return {"text": ""}
+    nearby = [row["text"] for row in db.get_conn().execute(
+        "SELECT text FROM todos WHERE project_id = ? AND id != ? AND completed = 0 ORDER BY display_order, id LIMIT 8",
+        (project["id"], todo_id))]
+    try:
+        text = await asyncio.to_thread(
+            suggest.suggest, model, todo, project, nearby, agent_start.resolve_folder(payload.folder), payload.typed)
+    except suggest.Unavailable:
+        text = ""
+    return {"text": text}
 
 
 # ---------------------------------------------------------------------------

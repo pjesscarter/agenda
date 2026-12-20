@@ -2248,6 +2248,36 @@
   #agent-start-warning[hidden], #agent-start-message[hidden] { display: none; }
   #agent-start-message.error { color: var(--blocker-bar); }
   #agent-start-preview summary { cursor: pointer; font-size: 13px; color: var(--text-muted); }
+  /* Suggested instructions (Labs switch suggest_instructions): the grey text
+     lies over the box and must wrap exactly as the box does. */
+  .agent-start-box { position: relative; }
+  .agent-start-box textarea { display: block; }
+  #agent-start-ghost {
+    position: absolute;
+    inset: 0;
+    padding: 8px 10px;
+    border: 1px solid transparent;
+    overflow: hidden;
+    pointer-events: none;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  #agent-start-ghost[hidden], #agent-start-suggested[hidden] { display: none; }
+  #agent-start-ghost-typed { visibility: hidden; }
+  .feature-suggest-model { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; }
+  .feature-suggest-model select {
+    min-width: 0;
+    padding: 4px 6px;
+    font: inherit;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+
   #agent-start-prompt {
     margin-top: 8px;
     padding: 10px;
@@ -3704,7 +3734,11 @@
       </div>
       <div>
         <label for="agent-start-instructions">Instructions (optional)</label>
-        <textarea id="agent-start-instructions" maxlength="3000" rows="3"></textarea>
+        <div class="agent-start-box">
+          <textarea id="agent-start-instructions" maxlength="3000" rows="3"></textarea>
+          <div id="agent-start-ghost" aria-hidden="true" hidden><span id="agent-start-ghost-typed"></span><span id="agent-start-ghost-text"></span></div>
+        </div>
+        <p class="help" id="agent-start-suggested" role="status" hidden>Press <kbd>Tab</kbd> to use the suggestion, or keep typing.</p>
         <label class="agent-start-check"><input type="checkbox" id="agent-start-save-note" /> Save instructions as a note</label>
       </div>
       <details id="agent-start-preview">
@@ -3943,8 +3977,23 @@ function renderFeatureRow(f) {
   return el('div', { class: 'feature-row', 'data-feature': f.key }, [
     control,
     el('p', { class: 'settings-hint' }, [f.summary]),
+    ...(f.key === 'suggest_instructions' && value === true ? [suggestModelPicker()] : []),
     el('p', { class: 'settings-hint feature-meta' }, meta),
   ]);
+}
+
+const SUGGEST_MODEL = 'agenda.suggestModel';
+function suggestModelPicker() {
+  const row = el('label', { class: 'feature-suggest-model' }, ['Suggestions from']);
+  api('GET', '/api/suggest/models').then(({ models, default: usual }) => {
+    if (!models.length) { row.textContent = 'No local models found. Open Ollama, or install a model in it.'; return; }
+    const pick = el('select', { id: 'suggest-model' }, models.map(m => el('option', { value: m }, [m])));
+    const saved = localStorage.getItem(SUGGEST_MODEL);
+    pick.value = models.includes(saved) ? saved : usual;
+    pick.addEventListener('change', () => localStorage.setItem(SUGGEST_MODEL, pick.value));
+    row.append(pick);
+  }).catch(err => { row.textContent = err.message; });
+  return row;
 }
 
 /** A switch with its own Learn Agenda chapter (features.py `tutorial`), once
@@ -8525,8 +8574,9 @@ const agentStart = (() => {
     fFolderSave.checked = true;
     fMode.value = 'plan';
     fText.value = '';
-    fText.placeholder = info.has_details ? 'Anything the todo doesn’t say'
+    hintText = info.has_details ? 'Anything the todo doesn’t say'
       : 'This todo has no notes. Say what done looks like.';
+    showGhost('');
     fNote.checked = last.saveNote === true;
     const warnings = [];
     if (info.running) warnings.push('An agent is already working on this todo.');
@@ -8538,6 +8588,7 @@ const agentStart = (() => {
     refresh();
     panel.showModal();
     fText.focus();
+    askSoon(0);
     await writePrompt();
   }
 
@@ -8578,6 +8629,72 @@ const agentStart = (() => {
     fFolder.prepend(folderOption(path));
     fFolder.value = path;
   }
+
+  // Suggested instructions (Labs switch suggest_instructions). `ghost` is grey
+  // text only: it reaches fText, and so the prompt, when Tab accepts it.
+  const ghostBox = $id('ghost'), ghostHint = $id('suggested');
+  let ghost = '', ghostAfter = '', asking = false, askAgain = false, askTimer = null, hintText = '';
+
+  function showGhost(text) {
+    const caretAtEnd = fText.selectionStart === fText.value.length;
+    ghost = panel.open && caretAtEnd ? text : '';
+    ghostAfter = fText.value;
+    ghostBox.hidden = ghostHint.hidden = !ghost;
+    fText.placeholder = ghost ? '' : hintText;
+    if (ghost) fText.setAttribute('aria-description', 'Suggestion: ' + ghost.trim());
+    else fText.removeAttribute('aria-description');
+    $id('ghost-typed').textContent = fText.value;
+    $id('ghost-text').textContent = ghost;
+    fText.style.minHeight = '';
+    if (ghost && ghostBox.scrollHeight > ghostBox.clientHeight) fText.style.minHeight = ghostBox.scrollHeight + 2 + 'px';
+    ghostBox.scrollTop = fText.scrollTop;
+  }
+
+  function askSoon(wait) {
+    clearTimeout(askTimer);
+    if (agendaFeature('suggest_instructions') === true) askTimer = setTimeout(ask, wait);
+  }
+  async function ask() {
+    const typed = fText.value, id = todoId, from = folder();
+    const finished = typed.trim() && (typed.trim().length < 3 || /[.!?]\s*$/.test(typed));
+    if (!panel.open || ghost || finished || typed.length > 1000) return;
+    if (asking) { askAgain = true; return; }
+    asking = true;
+    let text = '';
+    try {
+      const model = localStorage.getItem(SUGGEST_MODEL) || '';
+      text = (await api('POST', `/api/todos/${id}/agent-start/suggest`, { model, folder: from || null, typed })).text;
+    } catch {}  // no suggestion is never worth an error
+    asking = false;
+    if (panel.open && todoId === id && fText.value === typed && folder() === from) showGhost(text);
+    else if (askAgain) askSoon(0);
+    askAgain = false;
+  }
+
+  fText.addEventListener('input', () => {
+    const added = fText.value.startsWith(ghostAfter) ? fText.value.slice(ghostAfter.length) : null;
+    const left = ghost && added && ghost.startsWith(added) ? ghost.slice(added.length) : '';
+    showGhost(left);
+    if (!left) askSoon(fText.value ? 700 : 300);
+  });
+  fText.addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || !ghost) return;
+    e.preventDefault();
+    const text = ghost;
+    if (!document.execCommand('insertText', false, text)) {   // keeps Undo working
+      fText.value += text;
+      fText.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    clearTimeout(askTimer);
+  });
+  fText.addEventListener('scroll', () => { ghostBox.scrollTop = fText.scrollTop; });
+  document.addEventListener('selectionchange', () => {
+    if (ghost && document.activeElement === fText && fText.selectionStart !== fText.value.length) showGhost('');
+  });
+  const askForFolder = () => { if (!fText.value) { showGhost(''); askSoon(300); } };
+  fFolder.addEventListener('change', askForFolder);
+  fOther.addEventListener('change', askForFolder);
+  panel.addEventListener('close', () => { clearTimeout(askTimer); showGhost(''); });
 
   for (const field of [fFolder, fMode]) field.addEventListener('change', changed);
   for (const field of [fOther, fText]) field.addEventListener('input', changed);
