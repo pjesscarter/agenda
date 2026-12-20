@@ -2099,7 +2099,9 @@
   /* Center modal: UA uses inset:0 + margin:auto, but the global `* { margin:0 }` leaves
      margin at 0 so the box stays at the origin. Explicit placement works across engines. */
   dialog#project-modal[open],
-  dialog#project-modal:modal {
+  dialog#project-modal:modal,
+  dialog#agent-start-modal[open],
+  dialog#agent-start-modal:modal {
     position: fixed;
     inset: auto;
     top: 50%;
@@ -2221,6 +2223,39 @@
     background: var(--bg-hover);
     color: var(--text);
   }
+
+  /* Start with agent (Labs switch start_with_agent) */
+  .modal-body .agent-start-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 0 0;
+    font-size: 13px;
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text);
+  }
+  .modal-body .agent-start-check input { width: auto; }
+  .modal-body .agent-start-check[hidden], #agent-start-folder-other[hidden] { display: none; }
+  #agent-start-folder-other { margin-top: 8px; }
+  #agent-start-warning, #agent-start-message { font-size: 13px; color: var(--text); }
+  #agent-start-warning[hidden], #agent-start-message[hidden] { display: none; }
+  #agent-start-message.error { color: var(--blocker-bar); }
+  #agent-start-preview summary { cursor: pointer; font-size: 13px; color: var(--text-muted); }
+  #agent-start-prompt {
+    margin-top: 8px;
+    padding: 10px;
+    max-height: 220px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+  .modal-footer .btn:disabled { opacity: .5; cursor: default; }
 
   .modal-id-badge {
     font-family: ui-monospace, "SF Mono", "Menlo", monospace;
@@ -3634,10 +3669,54 @@
     </div>
     <div class="modal-footer">
       <button type="button" class="btn btn-archive project-only" id="f-delete">Archive</button>
+      <button type="button" class="btn todo-only" id="f-agent-start" hidden>Start with agent…</button>
       <span class="todo-only" style="flex: 1;"></span>
       <div style="display: flex; gap: 8px;">
         <button type="button" class="btn" id="f-cancel">Cancel</button>
         <button type="submit" class="btn btn-primary" id="f-save">Save</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="agent-start-modal" aria-labelledby="agent-start-title">
+  <form class="modal-form" id="agent-start-form" method="dialog">
+    <div class="modal-header"><h2 id="agent-start-title">Start with agent</h2></div>
+    <div class="modal-body">
+      <p id="agent-start-warning" hidden></p>
+      <div>
+        <label for="agent-start-agent">Agent</label>
+        <select id="agent-start-agent"></select>
+      </div>
+      <div>
+        <label for="agent-start-folder">Folder</label>
+        <select id="agent-start-folder"></select>
+        <input id="agent-start-folder-other" type="text" autocomplete="off" spellcheck="false" aria-label="Folder path" placeholder="~/Projects/community-garden" hidden />
+        <label class="agent-start-check" id="agent-start-folder-save-row" hidden><input type="checkbox" id="agent-start-folder-save" checked /> Save to this project</label>
+      </div>
+      <div>
+        <label for="agent-start-mode">How to start</label>
+        <select id="agent-start-mode">
+          <option value="plan">Plan first, and wait for my go-ahead</option>
+          <option value="go">Start right away</option>
+        </select>
+      </div>
+      <div>
+        <label for="agent-start-instructions">Instructions (optional)</label>
+        <textarea id="agent-start-instructions" maxlength="3000" rows="3"></textarea>
+        <label class="agent-start-check"><input type="checkbox" id="agent-start-save-note" /> Save instructions as a note</label>
+      </div>
+      <details id="agent-start-preview">
+        <summary>Show prompt</summary>
+        <pre id="agent-start-prompt"></pre>
+      </details>
+      <p id="agent-start-message" role="status" hidden></p>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" id="agent-start-copy">Copy prompt</button>
+      <div style="display: flex; gap: 8px;">
+        <button type="button" class="btn" id="agent-start-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="agent-start-go">Start</button>
       </div>
     </div>
   </form>
@@ -8226,6 +8305,25 @@ function openProjectModal(projectId, defaultCategory) {
   }
 }
 
+// What the todo dialog held when it opened, to tell whether anything changed.
+let _todoDialogOriginal = '';
+function todoDialogValues() {
+  return JSON.stringify([pendingNotes, fPaths.value, fTodoDeadline.value, fTodoOwner.value, fBriefInput.value]);
+}
+
+async function saveTodoDialog() {
+  const payload = {
+    notes: pendingNotes,
+    paths: fPaths.value.split('\n').map(s => s.trim()).filter(Boolean),
+    deadline: fTodoDeadline.value || null,
+    deadline_set: true,
+    owner: fTodoOwner.value.trim().replace(/\s+/g, ' '),
+  };
+  const brief = fBriefInput.value.trim();
+  if (brief !== _briefOriginal.trim()) payload.brief = brief;
+  await api('PATCH', `/api/todos/${state.modalTodoId}`, payload);
+}
+
 async function openTodoContextModal(todo) {
   // Saving writes the whole notes list back, so never open on cached notes.
   let notes;
@@ -8271,6 +8369,9 @@ async function openTodoContextModal(todo) {
     badge.style.display = 'none';
   }
 
+  _todoDialogOriginal = todoDialogValues();
+  document.getElementById('f-agent-start').hidden = !agendaFeature('start_with_agent') || !!todo.completed;
+
   modal.showModal();
   showTodoUsage(todo.id);
   // Keep the top of the dialog (and any brief) in view.
@@ -8289,17 +8390,7 @@ modalForm.addEventListener('submit', async (e) => {
     if (draftNs) { _setNs([draftNs, ...pendingNorthstars]); }
 
     if (state.modalTodoId != null) {
-      const dlVal = fTodoDeadline.value || null;
-      const payload = {
-        notes: pendingNotes,
-        paths: fPaths.value.split('\n').map(s => s.trim()).filter(Boolean),
-        deadline: dlVal,
-        deadline_set: true,
-        owner: fTodoOwner.value.trim().replace(/\s+/g, ' '),
-      };
-      const brief = fBriefInput.value.trim();
-      if (brief !== _briefOriginal.trim()) payload.brief = brief;
-      await api('PATCH', `/api/todos/${state.modalTodoId}`, payload);
+      await saveTodoDialog();
       toast('Saved');
     } else if (state.modalProjectId == null) {
       const payload = {
@@ -8330,6 +8421,175 @@ modalForm.addEventListener('submit', async (e) => {
 });
 
 fCancel.addEventListener('click', () => modal.close());
+
+// ---------------------------------------------------------------------------
+// Start with agent (Labs switch start_with_agent): a panel over the todo
+// dialog that opens Claude or Codex with a prompt filled in. The server writes
+// the prompt and opens the app (agent_start.py); the user sends it there.
+// ---------------------------------------------------------------------------
+const agentStart = (() => {
+  const $id = id => document.getElementById('agent-start-' + id);
+  const panel = $id('modal'), fAgent = $id('agent'), fFolder = $id('folder'), fOther = $id('folder-other');
+  const fFolderSave = $id('folder-save'), fMode = $id('mode'), fText = $id('instructions'), fNote = $id('save-note');
+  const go = $id('go'), message = $id('message');
+  const OTHER = 'other:', STORE = 'agenda.agentStart';
+  let todoId = null, info = null, openedFolder = null, busy = false;
+  let prompt = '', promptRun = 0, promptTimer = null;
+
+  function remembered() {
+    try { return JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch { return {}; }
+  }
+  function remember() {
+    const all = remembered();
+    const folders = { ...all.folders, [info.project_id]: folder() };
+    try { localStorage.setItem(STORE, JSON.stringify({ agent: fAgent.value, saveNote: fNote.checked, folders })); } catch {}
+  }
+  // A path's end tells folders apart, so shorten it from the front.
+  function folderOption(path) {
+    const short = path.replace(/^\/Users\/[^/]+(?=\/|$)/, '~');
+    return el('option', { value: path, title: path }, [short.length > 46 ? '…' + short.slice(-45) : short]);
+  }
+  const folder = () => fFolder.value === OTHER ? fOther.value.trim() : fFolder.value;
+  const agent = () => info?.agents.find(a => a.key === fAgent.value);
+  const details = () => ({ folder: folder() || null, mode: fMode.value, instructions: fText.value });
+  // This agent's link can't name a folder, so its window has to be opened first.
+  const folderStep = () => !!agent()?.two_steps && !!folder() && openedFolder !== folder();
+
+  function say(text, isError = false) {
+    message.textContent = text || '';
+    message.hidden = !text;
+    message.classList.toggle('error', isError);
+  }
+  const problem = err => say(err.message.replace(/^[A-Z]+ \S+ -> \d+: /, ''), true);
+
+  function refresh() {
+    const other = fFolder.value === OTHER;
+    fOther.hidden = !other;
+    $id('folder-save-row').hidden = !other;
+    go.textContent = folderStep() ? 'Open the folder' : agent()?.two_steps && folder() ? 'Open the chat' : 'Start';
+    go.disabled = busy || !agent() || (other && !folder());
+  }
+
+  async function writePrompt() {
+    clearTimeout(promptTimer);
+    const run = ++promptRun;
+    try {
+      const r = await api('POST', `/api/todos/${todoId}/agent-start/prompt`, details());
+      if (run !== promptRun) return;
+      prompt = r.prompt;
+      if (message.classList.contains('error')) say('');
+    } catch (err) {
+      if (run !== promptRun) return;
+      prompt = '';
+      problem(err);
+    }
+    $id('prompt').textContent = prompt;
+    $id('copy').disabled = !prompt;
+  }
+  function changed() {
+    refresh();
+    clearTimeout(promptTimer);
+    promptTimer = setTimeout(writePrompt, 250);
+  }
+
+  async function open(id) {
+    info = await api('GET', `/api/todos/${id}/agent-start`);
+    todoId = id;
+    openedFolder = null;
+    busy = false;
+    const last = remembered();
+    const lastFolder = last.folders?.[info.project_id];
+    const folders = [...info.folders];
+    if (lastFolder && !folders.includes(lastFolder)) folders.push(lastFolder);
+    fAgent.replaceChildren(...info.agents.map(a => el('option', { value: a.key }, [a.label])));
+    if (info.agents.some(a => a.key === last.agent)) fAgent.value = last.agent;
+    fFolder.replaceChildren(
+      ...folders.map(folderOption),
+      el('option', { value: OTHER }, ['Another folder…']),
+      el('option', { value: '' }, ['No folder']));
+    fFolder.value = info.todo_folder ?? lastFolder ?? folders[0] ?? OTHER;
+    fOther.value = '';
+    fFolderSave.checked = true;
+    fMode.value = 'plan';
+    fText.value = '';
+    fText.placeholder = info.has_details ? 'Anything the todo doesn’t say'
+      : 'This todo has no notes. Say what done looks like.';
+    fNote.checked = last.saveNote === true;
+    const warnings = [];
+    if (info.running) warnings.push('An agent is already working on this todo.');
+    if (info.owner) warnings.push(`${info.owner} is responsible for this todo.`);
+    $id('warning').textContent = warnings.join(' ');
+    $id('warning').hidden = !warnings.length;
+    say(info.agents.length ? '' : 'No Claude or Codex app was found on this Mac. You can still copy the prompt.');
+    $id('preview').open = false;
+    refresh();
+    panel.showModal();
+    fText.focus();
+    await writePrompt();
+  }
+
+  async function start() {
+    if (busy || go.disabled) return;
+    const chosen = agent(), step = folderStep() ? 'folder' : 'chat', instructions = fText.value.trim();
+    busy = true;
+    refresh();
+    try {
+      // Save rewrites the todo's whole notes list, so unsaved edits go first.
+      if (!commitOpenNoteEdit()) throw new Error('Finish or delete the empty note first.');
+      const draft = fNoteInput.value.trim();
+      if (draft) { _setNotes([_noteEntry(draft), ...pendingNotes]); fNoteInput.value = ''; }
+      if (todoDialogValues() !== _todoDialogOriginal) {
+        await saveTodoDialog();
+        _briefOriginal = fBriefInput.value;
+        _todoDialogOriginal = todoDialogValues();
+      }
+      await api('POST', `/api/todos/${todoId}/agent-start`, { ...details(), agent: chosen.key, step });
+      if (fFolder.value === OTHER && fFolderSave.checked) await saveFolder();
+      remember();
+      if (step === 'folder') {
+        openedFolder = folder();
+        say(`When ${chosen.label.replace(/^.* in /, '')} shows the folder, come back and press Open the chat.`);
+        return;
+      }
+      if (instructions && fNote.checked) {
+        await api('POST', `/api/todos/${todoId}/notes`, { text: instructions, author: 'human' });
+      }
+      panel.close();
+      modal.close();
+      toast('Opened. Check the message there, then send it.');
+      await reload();
+    } catch (err) {
+      problem(err);
+    } finally {
+      busy = false;
+      refresh();
+    }
+  }
+
+  async function saveFolder() {
+    const path = folder(), project = findProject(info.project_id);
+    if (project && !(project.paths || []).includes(path)) {
+      await api('PATCH', `/api/projects/${project.id}`, { paths: [...(project.paths || []), path] });
+      project.paths = [...(project.paths || []), path];
+    }
+    fFolder.prepend(folderOption(path));
+    fFolder.value = path;
+  }
+
+  for (const field of [fAgent, fFolder, fMode]) field.addEventListener('change', changed);
+  for (const field of [fOther, fText]) field.addEventListener('input', changed);
+  fFolder.addEventListener('change', () => { if (fFolder.value === OTHER) fOther.focus(); });
+  fText.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); start(); }
+  });
+  $id('form').addEventListener('submit', e => { e.preventDefault(); start(); });
+  $id('cancel').addEventListener('click', () => panel.close());
+  $id('copy').addEventListener('click', () =>
+    navigator.clipboard.writeText(prompt).then(() => say('Prompt copied.'), problem));
+  document.getElementById('f-agent-start').addEventListener('click', () =>
+    open(state.modalTodoId).catch(err => toast(err.message)));
+  return { open };
+})();
 modal.addEventListener('close', () => {
   modal.classList.remove('is-edit-project');
   _setNotesEdit(null); _setNsEdit(null);

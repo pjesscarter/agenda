@@ -470,6 +470,13 @@ const ACT = {
   },
   'custom-style.undo': () => click('#custom-style-undo'),
   'custom-style.rescue': () => tut('next'),
+  'start-with-agent.open': async () => {
+    await hover('.todo');
+    await click('.todo .todo-context-btn');
+  },
+  'start-with-agent.button': () => click('#f-agent-start'),
+  'start-with-agent.panel': () => tut('next'),
+  'start-with-agent.send': () => click('#agent-start-cancel'),
 };
 
 // What a feature's chapter needs on a fresh board before it can run, by

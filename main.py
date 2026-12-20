@@ -36,6 +36,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
+import agent_start
 import board_order
 import claude_statusline_setup
 import custom_style
@@ -4242,6 +4243,89 @@ async def reveal_meeting(meeting_id: int):
     if sys.platform != "darwin":
         raise HTTPException(status_code=501, detail="only on macOS")
     await asyncio.to_thread(subprocess.run, ["open", str(folder)], check=False)
+
+
+# ---------------------------------------------------------------------------
+# Start with agent (Labs switch start_with_agent; agent_start.py)
+# ---------------------------------------------------------------------------
+
+class AgentStart(BaseModel):
+    mode: str = Field("plan", pattern="^(plan|go)$")
+    folder: Optional[str] = Field(None, max_length=4096)
+    instructions: str = Field("", max_length=agent_start.MAX_INSTRUCTIONS)
+
+
+class AgentStartOpen(AgentStart):
+    agent: str = Field(..., max_length=40)
+    step: str = Field("chat", pattern="^(folder|chat)$")
+
+
+def _agent_start_context(todo_id: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    conn = db.get_conn()
+    if features.effective_value(conn, "start_with_agent") is not True:
+        raise HTTPException(404, "Start with Claude or Codex is off. Turn it on in Settings, under Labs.")
+    todo = conn.execute("SELECT * FROM todos WHERE id = ?", (todo_id,)).fetchone()
+    if todo is None:
+        raise HTTPException(404, "todo not found")
+    project = conn.execute("SELECT * FROM projects WHERE id = ?", (todo["project_id"],)).fetchone()
+    return _todo_to_dict(todo), _project_to_dict(project)
+
+
+def _agent_start_prompt(todo_id: int, payload: AgentStart) -> tuple[str, Optional[str]]:
+    todo, project = _agent_start_context(todo_id)
+    folder = None
+    if (payload.folder or "").strip():
+        found = agent_start.resolve_folder(payload.folder)
+        if found is None:
+            raise HTTPException(400, "That folder doesn't exist on this Mac. Use a full path, such as ~/Projects/example.")
+        folder = str(found)
+    prompt = agent_start.build_prompt(
+        todo, project, folder=folder, mode=payload.mode, instructions=payload.instructions,
+        api=f"http://127.0.0.1:{os.environ.get('AGENDA_PORT', '8552')}")
+    return prompt, folder
+
+
+@app.get("/api/todos/{todo_id}/agent-start")
+async def agent_start_choices(todo_id: int):
+    """What the Start with agent panel offers: installed agents and the todo's folders."""
+    todo, project = _agent_start_context(todo_id)
+    agents = await asyncio.to_thread(agent_start.installed_agents)
+    folders = await asyncio.to_thread(agent_start.folder_choices, todo, project)
+    own = await asyncio.to_thread(agent_start.folder_choices, todo, {})
+    return {
+        "agents": [{"key": a.key, "label": a.label, "two_steps": a.two_steps} for a in agents],
+        "folders": folders,
+        "todo_folder": own[0] if own else None,
+        "project_id": project["id"],
+        "running": todo["running"],
+        "owner": todo["owner"],
+        "has_details": bool(todo["notes"] or todo["brief"]),
+    }
+
+
+@app.post("/api/todos/{todo_id}/agent-start/prompt")
+async def agent_start_prompt(todo_id: int, payload: AgentStart):
+    """The exact prompt Start would fill in. Opens nothing."""
+    prompt, folder = _agent_start_prompt(todo_id, payload)
+    return {"prompt": prompt, "folder": folder}
+
+
+@app.post("/api/todos/{todo_id}/agent-start")
+async def start_agent(todo_id: int, payload: AgentStartOpen):
+    """Open the agent's app with the folder and prompt filled in. The user sends it."""
+    prompt, folder = _agent_start_prompt(todo_id, payload)
+    agent = agent_start.get_agent(payload.agent)
+    if agent is None:
+        raise HTTPException(400, "unknown agent")
+    if sys.platform != "darwin":
+        raise HTTPException(501, "only on macOS")
+    command = agent_start.open_commands(agent, prompt, folder).get(payload.step)
+    if command is None:
+        raise HTTPException(400, "this agent has no separate folder step")
+    done = await asyncio.to_thread(subprocess.run, command, capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise HTTPException(502, f"macOS couldn't open {agent.label}. Copy the prompt instead.")
+    return {"opened": payload.step, "agent": agent.key}
 
 
 # ---------------------------------------------------------------------------

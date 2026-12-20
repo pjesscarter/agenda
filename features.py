@@ -105,6 +105,19 @@ FEATURES: tuple[Feature, ...] = (
         contributors=("willschulz", "pjesscarter"),
         tutorial="web:custom-style",
     ),
+    Feature(
+        key="start_with_agent",
+        label="Start with Claude or Codex",
+        summary="Adds a button to each todo that opens Claude or Codex in the right "
+                "folder, with the first message written for you to check and send.",
+        kind="bool",
+        default=False,
+        scope="board",
+        stage="labs",
+        doc="start_with_agent.md",
+        contributors=("pjesscarter",),
+        tutorial="web:start-with-agent",
+    ),
 )
 
 
