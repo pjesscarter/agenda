@@ -54,13 +54,13 @@ class CleaningTests(unittest.TestCase):
         self.assertLessEqual(len(clean("Cut it down. " * 60)), suggest.MAX_LENGTH)
 
     def test_a_restated_title_is_not_offered(self):
-        todo, project = {"text": "Revise introduction"}, {"name": "Paper"}
+        todo, project = {"text": "Revise introduction", "notes": ["x"]}, {"name": "Paper"}
         with mock.patch.object(suggest, "_ask", return_value={"response": "Start with the introduction. Produce the revised version."}):
-            self.assertEqual(suggest.suggest("m", todo, project, [], None), "")
+            self.assertEqual(suggest.suggest("m", todo, project, {}, None), "")
         with mock.patch.object(suggest, "_ask", return_value={"response": "Produce the refitted model."}):
-            self.assertEqual(suggest.suggest("m", {"text": "Refit the model"}, project, [], None), "")
+            self.assertEqual(suggest.suggest("m", {"text": "Refit the model", "notes": ["x"]}, project, {}, None), "")
         with mock.patch.object(suggest, "_ask", return_value={"response": "Cut the introduction to a page."}):
-            self.assertEqual(suggest.suggest("m", todo, project, [], None), "Cut the introduction to a page.")
+            self.assertEqual(suggest.suggest("m", todo, project, {}, None), "Cut the introduction to a page.")
 
 
 class OllamaTests(unittest.TestCase):
@@ -121,28 +121,90 @@ class OllamaTests(unittest.TestCase):
             self.assertEqual(suggest.models(), [])
 
     def test_a_slow_ollama_is_given_up_on(self):
+        self.answer("/api/generate", {})
         with mock.patch.object(suggest.http.client.HTTPConnection, "getresponse", side_effect=TimeoutError):
             with self.assertRaises(suggest.Unavailable):
-                suggest.suggest("m", {"text": "T"}, {"name": "P"}, [], None)
+                suggest.suggest("m", {"text": "T", "notes": ["x"]}, {"name": "P"}, {}, None)
+
+    def test_nothing_known_means_no_draft(self):
+        with mock.patch.object(suggest, "_ask", return_value={"response": "Cut two pages."}) as ask:
+            self.assertEqual(suggest.suggest("m", {"text": "Revise introduction"}, {"name": "P"}, {}, None), "")
+            ask.assert_not_called()
+            self.assertEqual(suggest.suggest("m", {"text": "Revise introduction"}, {"name": "P"}, {}, None, "Cut"), " two pages.")
 
     def test_what_the_model_is_told(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
             (folder / "garden").mkdir()
-            (folder / ".git").mkdir()
-            (folder / "garden" / "Planting plan.md").write_text("SECRET CONTENTS")
-            (folder / "tokens.txt").write_text("SECRET CONTENTS")
+            (folder / ".git" / "logs").mkdir(parents=True)
+            (folder / "garden" / "Planting plan.md").write_text(
+                "Beds and dates.\n\nSpring planting starts with the north bed, then beans.\npassword: hunter2 for spring planting\n\n"
+                "The shed needs a new lock before anyone stores the tools there.")
+            (folder / "diary.md").write_text("An unrelated afternoon, with nothing about the garden in it at all.")
+            (folder / "spring planting credentials.md").write_text("Spring planting account, used for planting orders: PRIVATE")
             (folder / ".git" / "planting").write_text("x")
+            (folder / ".git" / "logs" / "HEAD").write_text(
+                "0 1 A <a@example.com> 1 +0000\tclone: from x\n1 2 A <a@example.com> 2 +0000\tcommit: Add bean dates\n")
             self.answer("/api/generate", {"response": "Start from Planting plan.md and list the beds."})
-            text = suggest.suggest("m", {"text": "Plan spring planting", "notes": [{"text": "Two beds."}], "brief": ""},
-                                   {"name": "Garden", "northstars": ["Grow food"]}, ["Order seeds"], folder)
+            text = suggest.suggest(
+                "m", {"text": "Plan spring planting", "notes": [{"text": "Two beds."}], "brief": "", "deadline": "2027-03-01"},
+                {"name": "Garden", "northstars": ["Grow food"], "notes": [{"text": "Shared with Robin."}]},
+                {"nearby": ["Order seeds"], "parent": ["Open the garden"], "steps": ["Measure beds"], "done": ["Clear weeds"]}, folder)
         self.assertEqual(text, "Start from Planting plan.md and list the beds.")
         sent = json.loads(self.seen[0][1])
-        for expected in ("Plan spring planting", "Two beds.", "Grow food", "Order seeds", "garden/Planting plan.md"):
+        for expected in ("Plan spring planting", "Two beds.", "Grow food", "Order seeds", "garden/Planting plan.md",
+                         "starts with the north bed", "Add bean dates", "Shared with Robin.", "Open the garden",
+                         "Measure beds", "Clear weeds", "2027-03-01"):
             self.assertIn(expected, sent["prompt"])
-        for unexpected in ("SECRET", "tokens.txt", ".git"):
+        for unexpected in ("hunter2", "PRIVATE", "unrelated afternoon", "new lock", "example.com", ".git"):
             self.assertNotIn(unexpected, sent["prompt"])
         self.assertIs(sent["think"], False)
+
+
+class PassageTests(unittest.TestCase):
+    ABOUT = "Plan spring planting"
+    TEXT = "Spring planting starts with the north bed and the beans."
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+
+    def read(self):
+        return suggest.passages(self.folder, suggest.file_names(self.folder), self.ABOUT)
+
+    def test_only_readable_files_that_are_on_this_mac(self):
+        (self.folder / "data.csv").write_text(self.TEXT)
+        (self.folder / "image.md").write_bytes(b"\0" + self.TEXT.encode())
+        (self.folder / "api_key.md").write_text(self.TEXT)
+        (self.folder / "outside.md").symlink_to(self.folder / "data.csv")
+        self.assertEqual(self.read(), [])
+        (self.folder / "plan.md").write_text(self.TEXT)
+        self.assertEqual(self.read(), [("plan.md", self.TEXT)])
+        real = Path.lstat
+
+        def online_only(path):
+            info = real(path)
+            return mock.Mock(st_mode=info.st_mode, st_flags=suggest.ONLINE_ONLY)
+        with mock.patch.object(Path, "lstat", online_only):
+            self.assertEqual(self.read(), [])
+
+    def test_lines_that_look_secret_are_left_out(self):
+        # Built here so the repository's own privacy check doesn't mistake them for real keys.
+        fake_key, fake_hash = "-".join(["sk", "ant", "abcdefgh12345678"]), "a1b2c3d4" * 4
+        for secret in ("api" + "_key = abc", "Token: abc", fake_key, fake_hash):
+            (self.folder / "plan.md").write_text(f"{self.TEXT}\nspring {secret}")
+            self.assertEqual(self.read(), [("plan.md", self.TEXT)], secret)
+        (self.folder / "plan.md").write_text(f"{self.TEXT}\nSee notes/a_rather_long_file_name_about_planting.md")
+        self.assertIn("a_rather_long_file_name", self.read()[0][1])
+
+    def test_a_few_short_passages_at_most(self):
+        (self.folder / "plan.md").write_text("\n\n".join(f"{i} {'word ' * 300}{self.TEXT}" for i in range(30)))
+        found = self.read()
+        self.assertEqual(len(found), suggest.MAX_PASSAGES)
+        for _, text in found:
+            self.assertLessEqual(len(text), suggest.MAX_PASSAGE)
+            self.assertIn("Spring planting", text)
 
 
 class RouteTests(unittest.TestCase):
@@ -159,7 +221,8 @@ class RouteTests(unittest.TestCase):
             db.DB_PATH, db._conn = old_path, old_conn
         self.addCleanup(restore)
         project = run(main.create_project(main.ProjectCreate(name="Paper", category="early_stage")))
-        self.todo = run(main.create_todo(main.TodoCreate(project_id=project["id"], text="Revise introduction")))
+        self.todo = run(main.create_todo(main.TodoCreate(project_id=project["id"], text="Revise introduction", notes=["Too long."])))
+        run(main.create_todo(main.TodoCreate(project_id=project["id"], text="Find the long parts", parent_id=self.todo["id"])))
         run(main.create_todo(main.TodoCreate(project_id=project["id"], text="Pick a journal")))
         patcher = mock.patch.object(suggest, "_ask")
         self.ask = patcher.start()
@@ -192,7 +255,8 @@ class RouteTests(unittest.TestCase):
         def ask(method, path, body=None, timeout=3):
             if path == "/api/tags":
                 return {"models": [{"name": "a", "size": 1}, {"name": "b", "size": 2}]}
-            self.assertIn("Pick a journal", body["prompt"])
+            self.assertIn("not part of this one: Pick a journal\n", body["prompt"])
+            self.assertIn("Its steps: Find the long parts\n", body["prompt"])
             return {"response": f"Cut a page, said {body['model']}."}
         self.ask.side_effect = ask
         self.assertEqual(run(main.suggest_models()), {"models": ["a", "b"], "default": "a"})

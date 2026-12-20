@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import os
 import re
+import stat
 from pathlib import Path
 from typing import Any, Optional
 
@@ -30,14 +32,31 @@ SAYS_NOTHING = {w[:5] for w in (
     "start", "begin", "work", "produce", "create", "make", "complete", "finish", "finished", "provide", "deliver", "task",
     "project", "version", "updated", "revised", "resulting", "results", "output", "document", "report", "current",
     "existing", "then", "using", "based")}
+READABLE = {".md", ".txt", ".qmd", ".rmd", ".tex", ".org", ".rst", ".r", ".py", ".stan", ".do", ".js", ".ts", ".swift", ".sh"}
+PRIVATE_NAME = re.compile(r"secret|credential|password|passwd|token|api.?key|private|\.env|id_rsa", re.I)
+PRIVATE_TEXT = re.compile(
+    r"(secret|passw|token|api.?key|credential|bearer)\w*\W{0,3}[:=]"
+    r"|\b(sk|pk|ghp|gho|github_pat|xox[a-z]|hf|AKIA)[-_A-Za-z0-9]{12,}"
+    r"|\b(?=[A-Za-z]*\d)[A-Za-z0-9]{24,}|-----BEGIN", re.I)
+MAX_READ = 200_000
+MAX_READ_FILES = 60
+MAX_PASSAGE = 450
+MAX_PASSAGES = 4
+ONLINE_ONLY = 0x40000000  # macOS SF_DATALESS: opening the file would download it
 NOT_FILES = {"e.g", "i.e", "a.m", "p.m", "u.s", "u.k", "ph.d"}
 
 SYSTEM = (
-    "You help someone write a short instruction to a coding or research assistant about one task on their "
-    "to-do list. Write as that person, speaking to the assistant: one or two plain sentences, at most 40 "
-    "words, saying where to start and what to produce. Use only the facts given. Don't invent requirements, "
-    "deadlines, people or files, don't ask questions, and don't repeat the task's title. Name a file only if "
-    "it's in the list and clearly belongs to this task. Reply with the instruction alone.")
+    "You help someone tell a coding or research assistant how to begin one task on their to-do list. Write as "
+    "that person, speaking to the assistant: one or two plain sentences, at most 40 words. The assistant already "
+    "knows the task's title, so don't repeat it. Say the most useful specific thing it wouldn't know from the "
+    "title: where to start, which file or decision matters, or what the result should contain. Say what to do, "
+    "not only what to check. "
+    "Take that from the notes on the task first. Use the background only where it is clearly about this same "
+    "task. Use only facts you were given: don't invent requirements, deadlines, people, files or formats, and "
+    "don't ask questions. Reply with the instruction alone.\n\n"
+    "Example. Task: Book the community hall. Note on the task: Ana prefers Saturdays. Last year's quote is in "
+    "quotes.md.\nInstruction: Start from last year's quote in quotes.md and ask about Saturdays first, since Ana "
+    "prefers them.")
 
 
 class Unavailable(Exception):
@@ -126,6 +145,70 @@ def related_files(names: list[str], about: str) -> list[str]:
             or words & _words(n.rsplit("/", 1)[-1].rsplit(".", 1)[0])][:MAX_FILES]
 
 
+def _read(path: Path) -> str:
+    """The start of a text file that is already on this Mac, or nothing."""
+    try:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or getattr(info, "st_flags", 0) & ONLINE_ONLY:
+            return ""
+        with path.open("rb") as f:
+            raw = f.read(MAX_READ)
+    except OSError:
+        return ""
+    return "" if b"\0" in raw else raw.decode("utf-8", "replace")
+
+
+def passages(folder: Optional[Path], names: list[str], about: str) -> list[tuple[str, str]]:
+    """The few paragraphs in the folder that say most about the todo, as
+    (file, text). Files that look private are never opened, and lines that
+    look like a password or key are left out."""
+    wanted = _words(about) - SAYS_NOTHING
+    if folder is None or len(wanted) < 2:
+        return []
+    readable = [n for n in names if os.path.splitext(n)[1].lower() in READABLE and not PRIVATE_NAME.search(n)]
+    found = []
+    for name in readable[:MAX_READ_FILES]:
+        for block in re.split(r"\n\s*\n", _read(folder / name)):
+            text = " ".join(" ".join(line.split()) for line in block.splitlines() if not PRIVATE_TEXT.search(line))
+            said = wanted & _words(text)
+            if len(text) >= 40:
+                found.append((name, text, said | (wanted & _words(name)) if said else said))
+    # A word that turns up everywhere says little about which paragraph matters.
+    weight = {w: math.log(1 + len(found) / sum(w in has for _, _, has in found)) for w in wanted
+              if any(w in has for _, _, has in found)}
+    scored = sorted(((sum(weight[w] for w in has), -i) for i, (_, _, has) in enumerate(found) if len(has) >= 2), reverse=True)
+    best = [-i for score, i in scored[:MAX_PASSAGES] if score >= 0.6 * scored[0][0]]
+    return [(found[i][0], _around(found[i][1], found[i][2])) for i in sorted(best)]
+
+
+def _around(text: str, words: set[str]) -> str:
+    """The part of a long paragraph where the todo's words first appear."""
+    if len(text) <= MAX_PASSAGE:
+        return text
+    first = min((m.start() for m in re.finditer(r"[^\W\d_]{4,}", text) if m.group().lower()[:5] in words), default=0)
+    start = max(0, min(first - 80, len(text) - MAX_PASSAGE))
+    return text[start:start + MAX_PASSAGE]
+
+
+def recent_commits(folder: Optional[Path]) -> list[str]:
+    """Subjects of the last commits made on this Mac, newest first. Reads git's
+    own log file: running git can pop up Apple's developer tools installer."""
+    if folder is None:
+        return []
+    found = re.findall(r"\tcommit(?: \([a-z]+\))?: (.+)", _read_end(folder / ".git" / "logs" / "HEAD"))
+    return [line[:120] for line in found[:-6:-1] if not PRIVATE_TEXT.search(line)]
+
+
+def _read_end(path: Path) -> str:
+    try:
+        with path.open("rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 20_000))
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
 def _only_restates(text: str, todo: dict[str, Any], project: dict[str, Any]) -> bool:
     """True when a draft adds nothing to the title, which the agent gets anyway."""
     return not (_words(text) - _words(todo["text"]) - _words(project["name"]) - SAYS_NOTHING)
@@ -136,19 +219,36 @@ def _about(todo: dict[str, Any]) -> str:
     return "\n".join([todo["text"], todo.get("brief") or "", *notes])
 
 
-def _facts(todo: dict[str, Any], project: dict[str, Any], nearby: list[str], files: list[str]) -> str:
-    lines = [f'Task: {todo["text"][:400]}', f'Project: {project["name"][:200]}']
-    for goal in (project.get("northstars") or [])[:3]:
-        lines.append(f"Project goal: {str(goal)[:300]}")
-    if todo.get("brief"):
-        lines.append(f'Brief: {todo["brief"][:600]}')
-    for note in (todo.get("notes") or [])[:3]:
-        text = note.get("text", "") if isinstance(note, dict) else str(note)
-        lines.append(f"Note on the task: {text[:500]}")
-    if nearby:
-        lines.append("Other tasks in the project, for context only: " + "; ".join(t[:100] for t in nearby[:8]))
+def _texts(notes: Any, count: int, limit: int) -> list[str]:
+    return [(n.get("text", "") if isinstance(n, dict) else str(n))[:limit] for n in (notes or [])[:count]]
+
+
+def _facts(todo: dict[str, Any], project: dict[str, Any], around: dict[str, list[str]], files: list[str],
+           read: list[tuple[str, str]], commits: list[str]) -> str:
+    """What the model is told: background first, the task itself last, where
+    a small model pays most attention."""
+    lines = [f'Project: {project["name"][:200]}']
+    lines += [f"Project goal: {g}" for g in _texts(project.get("northstars"), 3, 300)]
+    lines += [f"Project note: {n}" for n in _texts(project.get("notes"), 2, 400)]
+    if commits:
+        lines.append("Recently done in the project: " + "; ".join(commits))
+    if around.get("done"):
+        lines.append("Recently finished tasks: " + "; ".join(t[:100] for t in around["done"][:5]))
+    if around.get("nearby"):
+        lines.append("Other open tasks, not part of this one: " + "; ".join(t[:100] for t in around["nearby"][:8]))
+    lines += [f"Background from {name}: {text}" for name, text in read]
     if files:
         lines.append("Files that may belong to the task: " + ", ".join(files))
+    lines += ["", f'Task: {todo["text"][:400]}']
+    if around.get("parent"):
+        lines.append("This is a step of: " + around["parent"][0][:200])
+    if around.get("steps"):
+        lines.append("Its steps: " + "; ".join(t[:100] for t in around["steps"][:8]))
+    if todo.get("deadline"):
+        lines.append(f'Deadline: {todo["deadline"]}')
+    if todo.get("brief"):
+        lines.append(f'Brief: {todo["brief"][:600]}')
+    lines += [f"Note on the task: {n}" for n in _texts(todo.get("notes"), 4, 700)]
     return "\n".join(lines)
 
 
@@ -183,12 +283,15 @@ def clean(answer: Any, *, typed: str, known: str) -> str:
     return space + text if text else ""
 
 
-def suggest(model: str, todo: dict[str, Any], project: dict[str, Any], nearby: list[str],
+def suggest(model: str, todo: dict[str, Any], project: dict[str, Any], around: dict[str, list[str]],
             folder: Optional[Path], typed: str = "") -> str:
     """A draft instruction, or the rest of the sentence the user is typing.
     Empty when the model has nothing usable to say."""
-    files = related_files(file_names(folder), _about(todo))
-    facts = _facts(todo, project, nearby, files)
+    names, about = file_names(folder), "\n".join([_about(todo), *around.get("parent", []), *around.get("steps", [])])
+    files, read = related_files(names, about), passages(folder, names, about)
+    if not (typed.strip() or files or read or todo.get("notes") or todo.get("brief") or around.get("steps")):
+        return ""  # nothing known beyond the title, so a draft could only be filler
+    facts = _facts(todo, project, around, files, read, recent_commits(folder))
     ask = facts + "\n\nInstruction:"
     if typed.strip():
         ask = (facts + f"\n\nThe person has typed this much of the instruction:\n{typed}\n\n"

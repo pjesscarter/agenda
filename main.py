@@ -4380,12 +4380,20 @@ async def agent_start_suggest(todo_id: int, payload: AgentStartSuggest):
     model = payload.model if payload.model in installed else suggest.default_model(installed)
     if model is None:
         return {"text": ""}
-    nearby = [row["text"] for row in db.get_conn().execute(
-        "SELECT text FROM todos WHERE project_id = ? AND id != ? AND completed = 0 ORDER BY display_order, id LIMIT 8",
-        (project["id"], todo_id))]
+    def titles(where: str, *values: Any) -> list[str]:
+        return [row["text"] for row in db.get_conn().execute(
+            f"SELECT text FROM todos WHERE project_id = ? AND {where} LIMIT 8", (project["id"], *values))]
+    parent = todo["parent_id"] or 0
+    around = {
+        "parent": titles("id = ?", parent),
+        "steps": titles("parent_id = ? AND completed = 0 ORDER BY display_order, id", todo_id),
+        "nearby": titles("id NOT IN (?, ?) AND COALESCE(parent_id, 0) != ? AND completed = 0 "
+                         "ORDER BY display_order, id", todo_id, parent, todo_id),
+        "done": titles("completed = 1 ORDER BY completed_at DESC"),
+    }
     try:
         text = await asyncio.to_thread(
-            suggest.suggest, model, todo, project, nearby, agent_start.resolve_folder(payload.folder), payload.typed)
+            suggest.suggest, model, todo, project, around, agent_start.resolve_folder(payload.folder), payload.typed)
     except suggest.Unavailable:
         text = ""
     return {"text": text}

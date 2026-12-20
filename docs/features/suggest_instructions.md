@@ -2,7 +2,7 @@
 
 ## What it does
 
-Drafts the **Instructions** in **Start with agent…** for you, in grey, the
+Drafts the **Instructions** for you when you start an agent on a todo, in grey, the
 way a phone suggests the rest of a sentence. Press **Tab** to accept the
 suggestion, or keep typing to ignore it. Pause while typing and it offers to
 finish your sentence.
@@ -16,10 +16,17 @@ simply stays empty. With several models, choose one under **Suggestions
 from** in Settings. A model takes a few seconds the first time, then about a
 second.
 
-The model sees the todo, its notes and brief, the project's goals, the titles
-of nearby todos, and the names of files in the chosen folder. It never opens
-the files. All of this stays on your Mac: Agenda contacts only Ollama on this
-computer, and leaves out the models Ollama runs in its cloud.
+The model sees the todo, its notes, brief, deadline and steps, the project's
+goals and latest notes, and the titles of nearby and recently finished todos.
+From the chosen folder it gets file names, the last few commit messages, and
+up to four short passages that mention what the todo is about. Passages come
+from text and code files such as Markdown, LaTeX, R and Python. Files whose
+names look private, lines that look like a password or key, and files that
+are only online (in Dropbox or iCloud) are skipped. With nothing to go on
+beyond a short title, the box stays empty.
+
+All of this stays on your Mac: Agenda contacts only Ollama on this computer,
+and leaves out the models Ollama runs in its cloud.
 
 ## How to turn it on
 
@@ -51,8 +58,9 @@ ordinary text box, and Agenda stops contacting Ollama.
 - **Data it stores:** nothing in the database. The chosen model is in
   `localStorage`, key `agenda.suggestModel`.
 - **Invariants:** connects only to `127.0.0.1:11434`, follows no redirects
-  and uses no proxy; asks only models listed as installed and local; reads
-  file names, never contents; a sentence naming a file that isn't in the
+  and uses no proxy; asks only models listed as installed and local; never
+  writes to the folder; reads at most 60 text files there, two levels deep,
+  and follows no symbolic links; a sentence naming a file that isn't in the
   folder or the todo is dropped; nothing is sent, saved or copied unless the
   user accepts it.
 - **Off test:** `test_suggest_instructions_off_unchanged` in
