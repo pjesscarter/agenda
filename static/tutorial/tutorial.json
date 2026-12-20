@@ -796,7 +796,7 @@
       "feature": "start_with_agent",
       "title": "Start with Claude or Codex",
       "summary": "Open a todo in an agent, with the first message written.",
-      "wrapUp": "Any open todo's notes have <b>Start with agent…</b>. You always see the message before it's sent.",
+      "wrapUp": "Every open todo has these buttons. You always see the message before it's sent.",
       "steps": [
         {
           "id": "open",
@@ -805,14 +805,14 @@
             "close",
             "top"
           ],
-          "anchor": ".todo .todo-context-btn",
+          "anchor": ".todo .todo-agents",
           "keepClear": ".card",
           "placement": "right",
-          "title": "Start from a todo",
-          "body": "Hover a todo for its notes button. The way to hand it to an agent is inside.",
-          "doThis": "Hover a todo and open its notes",
+          "title": "Hand it to an agent",
+          "body": "Hover a todo for a button per agent on this Mac. It opens a short form, filled in from the todo and its project. Nothing starts yet.",
+          "doThis": "Hover a todo and click an agent",
           "missingHint": "Add a todo to any project first, then come back with <b>Show me</b> in Settings.",
-          "completeOn": "appear:#project-modal[open]",
+          "completeOn": "appear:#agent-start-modal[open]",
           "show": {
             "do": "click"
           },
@@ -820,22 +820,10 @@
           "padding": 2
         },
         {
-          "id": "button",
-          "anchor": "#f-agent-start",
-          "title": "Hand it over",
-          "body": "This opens a short form, filled in from the todo and its project. Nothing starts yet.",
-          "doThis": "Click <b>Start with agent…</b>",
-          "completeOn": "appear:#agent-start-modal[open]",
-          "show": {
-            "do": "click"
-          },
-          "padding": 3
-        },
-        {
           "id": "panel",
           "anchor": "#agent-start-instructions",
           "title": "Say what you want",
-          "body": "Pick the agent, the folder and whether it plans first. If the todo is short, add what done looks like. <b>Show prompt</b> has the exact message.",
+          "body": "Check the folder and whether it plans first. If the todo is short, add what done looks like. <b>Show prompt</b> has the exact message.",
           "padding": 4
         },
         {

@@ -472,9 +472,8 @@ const ACT = {
   'custom-style.rescue': () => tut('next'),
   'start-with-agent.open': async () => {
     await hover('.todo');
-    await click('.todo .todo-context-btn');
+    await click('.todo .todo-agent-btn');
   },
-  'start-with-agent.button': () => click('#f-agent-start'),
   'start-with-agent.panel': () => tut('next'),
   'start-with-agent.send': () => click('#agent-start-cancel'),
 };

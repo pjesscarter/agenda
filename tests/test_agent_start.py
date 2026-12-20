@@ -82,9 +82,12 @@ class AgentStartTests(unittest.TestCase):
         self.refused(404, lambda: run(main.agent_start_choices(self.todo["id"])))
         self.refused(404, self.prompt)
         self.refused(404, self.start)
+        self.refused(404, lambda: run(main.agent_start_agents()))
+        self.refused(404, lambda: run(main.agent_start_icon("codex")))
         html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn('id="f-agent-start" hidden>', html)
-        self.assertIn(".hidden = !agendaFeature('start_with_agent')", html)
+        self.assertEqual(html.count("agentStart.buttons("), 1)
+        self.assertIn("if (agendaFeature('start_with_agent') && !t.completed) right.appendChild(agentStart.buttons(t));", html)
+        self.assertIn("if (agendaFeature('start_with_agent')) await agentStart.load();", html)
 
     def test_folders_in_order_and_only_real_ones(self):
         todo = self.add("With a file", paths=[str(self.dir / "todo" / "draft.md")])
@@ -165,7 +168,24 @@ class AgentStartTests(unittest.TestCase):
             broken = self.dir / "Applications" / "Broken.app" / "Contents"
             broken.mkdir(parents=True)
             (broken / "Info.plist").write_text("not a plist")
-            self.assertEqual([a.key for a in agent_start.installed_agents()], ["claude_desktop"])
+            listed = run(main.agent_start_agents())["agents"]
+            self.assertEqual(listed, [{"key": "claude_desktop", "label": "Claude", "two_steps": False}])
+
+    def test_icon_comes_from_the_installed_app(self):
+        contents = self.dir / "Applications" / "Claude.app" / "Contents"
+        contents.mkdir(parents=True)
+        with (contents / "Info.plist").open("wb") as f:
+            plistlib.dump({"CFBundleIconFile": "app", "CFBundleURLTypes": [{"CFBundleURLSchemes": ["claude"]}]}, f)
+
+        def convert(command, **_):
+            self.assertEqual(command[-3], str(contents / "Resources" / "app.icns"))
+            Path(command[-1]).write_bytes(b"png")
+        self.opened.side_effect = convert
+        with mock.patch.object(agent_start, "_app_dirs", return_value=[self.dir / "Applications"]):
+            self.assertEqual(run(main.agent_start_icon("claude_desktop")).body, b"png")
+            self.opened.reset_mock()
+            self.refused(404, lambda: run(main.agent_start_icon("codex")))  # not installed
+            self.refused(404, lambda: run(main.agent_start_icon("../x")))
 
     def test_other_websites_cannot_start_an_agent(self):
         """A page elsewhere can only send a form or plain text without the

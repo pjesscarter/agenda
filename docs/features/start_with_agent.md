@@ -2,11 +2,11 @@
 
 ## What it does
 
-Adds a **Start with agent…** button to each todo's notes. It opens a short
-form, already filled in, where you choose:
+Puts a button on each todo for every agent installed on this Mac: Claude,
+Claude in Terminal, Claude in VS Code and Codex. They show when you hover the
+todo, each with its app's own icon. Click one for a short form, already
+filled in:
 
-- **Agent:** Claude, Claude in Terminal, Claude in VS Code, or Codex. Only
-  the ones installed on this Mac are listed.
 - **Folder:** where the agent should work, taken from the todo or its
   project. If there's none, type one, and Agenda can save it to the project.
 - **How to start:** make a plan and wait for your go-ahead, or start right
@@ -19,7 +19,8 @@ it there and send it. **Show prompt** shows the exact message beforehand, and
 
 Claude in VS Code takes two clicks: **Open the folder**, then **Open the
 chat** once VS Code shows it. The first time, VS Code asks whether to allow
-the link. The Claude app asks you to confirm the folder each time.
+the link. The Claude app asks you to confirm the folder each time. Codex asks
+the first time you use a folder, and your message appears once you answer.
 
 The message names the todo and tells the agent to read the rest from Agenda,
 so connect your agent first, under **Agent tools (MCP)** in Settings. Agenda
@@ -34,7 +35,7 @@ Open **Settings** and switch on **Start with Claude or Codex** under
 
 ## Turning it off
 
-Switch it off in the same place. The button goes away and Agenda is exactly
+Switch it off in the same place. The buttons go away and Agenda is exactly
 as it was. Folders and notes you saved stay.
 
 ## Agent appendix
@@ -45,7 +46,9 @@ as it was. Folders and notes you saved stay.
 - **Stage:** `labs`
 - **Reading it:** `agendaFeature('start_with_agent')` in `static/index.html`;
   `features.effective_value(conn, 'start_with_agent')` in `main.py`
-- **API:** `GET /api/todos/<id>/agent-start` (choices),
+- **API:** `GET /api/agent-start/agents` (installed agents),
+  `GET /api/agent-start/icons/<key>` (the app's icon as PNG),
+  `GET /api/todos/<id>/agent-start` (folders and warnings),
   `POST /api/todos/<id>/agent-start/prompt` (the message; opens nothing),
   `POST /api/todos/<id>/agent-start` (opens the app). All are 404 while the
   switch is off.
@@ -53,9 +56,13 @@ as it was. Folders and notes you saved stay.
   `static/index.html`, `static/tutorial/tutorial.json`,
   `mac/Agenda/scripts/assemble-app.sh` (bundles `agent_start.py`),
   `tests/test_agent_start.py`, `tests/browser/tutorial_walkthrough.mjs`
-- **Data it stores:** nothing new in the database. The last agent, the last
-  folder per project and the note checkbox are in `localStorage`, key
+- **Data it stores:** nothing new in the database. The last folder per
+  project and the note checkbox are in `localStorage`, key
   `agenda.agentStart`.
+- **Icons:** read from the installed app and converted with macOS `sips`, so
+  the repository holds no other company's logo. Without an icon the button
+  shows a plain terminal symbol, and so does the single button shown when no
+  agent is installed, where the form only offers **Copy prompt**.
 - **Invariants:** the server writes the message and the link, accepts only
   agents in `AGENTS` and folders that exist, and runs macOS `open` with an
   argument list, never a shell. Agenda never sends the message and never

@@ -108,7 +108,7 @@ FEATURES: tuple[Feature, ...] = (
     Feature(
         key="start_with_agent",
         label="Start with Claude or Codex",
-        summary="Adds a button to each todo that opens Claude or Codex in the right "
+        summary="Adds buttons to each todo that open Claude or Codex in the right "
                 "folder, with the first message written for you to check and send.",
         kind="bool",
         default=False,

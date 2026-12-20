@@ -4260,10 +4260,15 @@ class AgentStartOpen(AgentStart):
     step: str = Field("chat", pattern="^(folder|chat)$")
 
 
-def _agent_start_context(todo_id: int) -> tuple[dict[str, Any], dict[str, Any]]:
+def _agent_start_conn():
     conn = db.get_conn()
     if features.effective_value(conn, "start_with_agent") is not True:
         raise HTTPException(404, "Start with Claude or Codex is off. Turn it on in Settings, under Labs.")
+    return conn
+
+
+def _agent_start_context(todo_id: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    conn = _agent_start_conn()
     todo = conn.execute("SELECT * FROM todos WHERE id = ?", (todo_id,)).fetchone()
     if todo is None:
         raise HTTPException(404, "todo not found")
@@ -4285,15 +4290,31 @@ def _agent_start_prompt(todo_id: int, payload: AgentStart) -> tuple[str, Optiona
     return prompt, folder
 
 
+@app.get("/api/agent-start/agents")
+async def agent_start_agents():
+    """The agents installed on this Mac: one button each on every todo."""
+    _agent_start_conn()
+    agents = await asyncio.to_thread(agent_start.installed_agents)
+    return {"agents": [{"key": a.key, "label": a.label, "two_steps": a.two_steps} for a in agents]}
+
+
+@app.get("/api/agent-start/icons/{key}")
+async def agent_start_icon(key: str):
+    _agent_start_conn()
+    agent = agent_start.get_agent(key)
+    png = await asyncio.to_thread(agent_start.icon, agent) if agent else None
+    if png is None:
+        raise HTTPException(404, "no icon")
+    return Response(png, media_type="image/png", headers={"Cache-Control": "max-age=3600"})
+
+
 @app.get("/api/todos/{todo_id}/agent-start")
 async def agent_start_choices(todo_id: int):
-    """What the Start with agent panel offers: installed agents and the todo's folders."""
+    """What the Start with agent panel offers: the todo's folders and warnings."""
     todo, project = _agent_start_context(todo_id)
-    agents = await asyncio.to_thread(agent_start.installed_agents)
     folders = await asyncio.to_thread(agent_start.folder_choices, todo, project)
     own = await asyncio.to_thread(agent_start.folder_choices, todo, {})
     return {
-        "agents": [{"key": a.key, "label": a.label, "two_steps": a.two_steps} for a in agents],
         "folders": folders,
         "todo_folder": own[0] if own else None,
         "project_id": project["id"],

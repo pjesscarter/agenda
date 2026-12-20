@@ -12,12 +12,16 @@ Link formats:
 - Claude Code in VS Code: the extension's own link. It has no folder
   parameter; the chat opens in whichever VS Code window is in front, so the
   folder is opened first, as a separate step the user confirms.
-- Codex: the ChatGPT app's codex:// link.
+- Codex: the ChatGPT app's codex:// link. For a folder it doesn't trust yet,
+  Codex asks first and fills in the prompt only after the answer.
 """
 from __future__ import annotations
 
 import plistlib
+import subprocess
+import tempfile
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
@@ -35,11 +39,14 @@ class Agent:
     scheme: str
     two_steps: bool = False
     """The link can't name a folder, so opening the folder is its own step."""
+    icon_app: Optional[str] = None
+    """Whose icon to show, when it isn't the app that opens the link."""
 
 
 AGENTS = (
     Agent("claude_desktop", "Claude", "claude"),
-    Agent("claude_terminal", "Claude in Terminal", "claude-cli"),
+    Agent("claude_terminal", "Claude in Terminal", "claude-cli",
+          icon_app="/System/Applications/Utilities/Terminal.app"),
     Agent("claude_vscode", "Claude in VS Code", "vscode", two_steps=True),
     Agent("codex", "Codex", "codex"),
 )
@@ -75,6 +82,28 @@ def _vscode_extension() -> bool:
 def installed_agents() -> list[Agent]:
     return [a for a in AGENTS
             if _app_for_scheme(a.scheme) and (a.key != "claude_vscode" or _vscode_extension())]
+
+
+@lru_cache(maxsize=8)
+def _icon_png(app: Path) -> Optional[bytes]:
+    try:
+        with (app / "Contents" / "Info.plist").open("rb") as f:
+            name = str(plistlib.load(f).get("CFBundleIconFile") or "")
+        icon = app / "Contents" / "Resources" / (name if name.endswith(".icns") else name + ".icns")
+        with tempfile.TemporaryDirectory() as temp:
+            png = Path(temp) / "icon.png"
+            subprocess.run(["/usr/bin/sips", "-s", "format", "png", "-Z", "64", str(icon), "--out", str(png)],
+                           capture_output=True, timeout=10, check=True)
+            return png.read_bytes()
+    except (OSError, ValueError, plistlib.InvalidFileException, subprocess.SubprocessError):
+        return None
+
+
+def icon(agent: Agent) -> Optional[bytes]:
+    """The app's own icon, read from the copy installed on this Mac, so Agenda
+    ships nobody's logo and a new version's icon shows up by itself."""
+    app = Path(agent.icon_app) if agent.icon_app else _app_for_scheme(agent.scheme)
+    return _icon_png(app) if app else None
 
 
 def resolve_folder(raw: Any) -> Optional[Path]:
