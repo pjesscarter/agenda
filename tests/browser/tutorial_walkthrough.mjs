@@ -372,6 +372,7 @@ const ACT = {
   'todos.start': () => click(`${made(1)} .todo-check`),
   'todos.finish': () => click(`${made(1)} .todo-check`),
   'todos.dot': () => tut('next'),
+  'todos.ring': () => tut('next'),
   'todos.add-blocker': () => addTodo(proj('@top'), 'Send the signed form'),
   'todos.blocker': async () => {
     await hold(`${made(2)} .todo-check`); await pickStatus('Blocker');
@@ -482,6 +483,14 @@ const ACT = {
   },
   'suggest-instructions.box': () => tut('next'),
   'suggest-instructions.send': () => click('#agent-start-cancel'),
+  'calendar.month': () => tut('next'),
+  'calendar.ring': () => tut('next'),
+  'calendar.plan': async () => {
+    await hover('#rows .todo:not(.completed) .todo-day-btn:not(.is-set)');
+    await click('#rows .todo:not(.completed) .todo-day-btn:not(.is-set)');
+    await click('#day-menu [data-day]');
+  },
+  'calendar.list': () => tut('next'),
 };
 
 // What a feature's chapter needs on a fresh board before it can run, by
