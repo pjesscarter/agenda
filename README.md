@@ -101,6 +101,9 @@ picked up and driven by local coding agents such as Claude Code and Cursor.
   Tailscale. Nothing remote is accepted until you save the Mac's Tailscale
   name and pair a device ([docs/remote_devices.md](docs/remote_devices.md),
   [docs/ANDROID.md](docs/ANDROID.md)).
+- **Links to todos**: `agenda://todo/<number>` in a note, an email or a web
+  page opens that todo on this Mac. A link only shows the todo
+  ([docs/todo_links.md](docs/todo_links.md)).
 
 ## Getting started (development)
 

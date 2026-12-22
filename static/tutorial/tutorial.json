@@ -579,7 +579,7 @@
           "keepClear": ".card",
           "placement": "right",
           "title": "Hand a task to an agent",
-          "body": "Every todo has a number. Click it to copy <b>Task #N</b> and the title, then paste it into your agent: it finds the todo, reads the notes and northstars, and gets going.",
+          "body": "Every todo has a number. Click it to copy <b>Task #N</b> and the title, then paste it into your agent: it finds the todo, reads the notes and northstars, and gets going. The number makes a link too: <kbd>agenda://todo/12</kbd> in a note, an email or a web page opens todo 12 here.",
           "doThis": "Hover <b>{text:todo1}</b> and click its number",
           "completeOn": "appear:#toast.show",
           "show": { "do": "click" },
