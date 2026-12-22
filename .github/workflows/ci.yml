@@ -37,6 +37,36 @@ jobs:
       - run: pip install -r requirements.txt
       - run: PYTHONPATH=. python -m unittest discover -s tests -v
 
+  browser:
+    name: Browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install -r requirements.txt
+      - name: Let scripts/dev.sh use this Python
+        # The runtime dev.sh normally downloads is built for Apple silicon.
+        run: |
+          mkdir -p mac/Agenda/vendor/python/bin
+          printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v python)" > mac/Agenda/vendor/python/bin/python3
+          chmod +x mac/Agenda/vendor/python/bin/python3
+          shasum -a 256 requirements.txt | awk '{print $1}' > mac/Agenda/vendor/.requirements.sha256
+      - name: Every test in tests/browser
+        run: scripts/browser-tests.sh "$RUNNER_TEMP/browser-shots"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-test-screenshots
+          path: ${{ runner.temp }}/browser-shots
+          if-no-files-found: ignore
+
   swift:
     name: Swift build and tests
     runs-on: macos-15

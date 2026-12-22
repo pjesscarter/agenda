@@ -52,6 +52,12 @@ else
 fi
 
 if [[ "$quick" == 0 ]]; then
+    node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+    if [[ "$node_major" -ge 22 ]]; then
+        run "Browser tests" scripts/browser-tests.sh
+    else
+        skip "Browser tests" "needs Node 22 or later: brew install node"
+    fi
     if command -v swift >/dev/null 2>&1; then
         run "Swift: AgendaSyncCore" bash -c 'cd apple/AgendaSyncCore && swift test'
         run "Swift: macOS app" bash -c 'cd mac/Agenda && swift test'

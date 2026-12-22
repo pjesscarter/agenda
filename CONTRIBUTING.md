@@ -237,8 +237,9 @@ you open the PR. Your authorship stays in the history.
    - Swift app or sync behavior → `mac/Agenda/Tests/` or
      `apple/AgendaSyncCore/Tests/`
 4. Run the checks locally with `scripts/check.sh`. It runs the same steps
-   as CI: Python tests, Swift tests, the agent-pack verifier, and the privacy
-   gate.
+   as CI: Python tests, browser tests, Swift tests, the agent-pack verifier,
+   and the privacy gate. Every `tests/browser/*.mjs` runs; they need Node 22
+   and Chrome.
 
 5. Open a pull request against `main` and fill in the template. CI runs the
    same checks, and `main` requires a passing CI run and one approving
