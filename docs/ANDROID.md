@@ -4,6 +4,10 @@ Agenda for Android shows your board on an Android phone and lets you change
 it there. It's an early test version: it works, but expect rough edges, and
 tell us what you find.
 
+Testing with your agent? Ask it to follow
+[ANDROID-PILOT.md](ANDROID-PILOT.md): it walks you through the first session
+and the week of testing, and checks with you before it starts.
+
 Your board stays on your Mac. The phone keeps a copy so it can show the
 board, and sends your changes to your Mac over Tailscale, your own private
 network. Nothing goes anywhere else: no Google services, no analytics, no
@@ -41,9 +45,10 @@ differ a little between Android versions; the steps don't.
    the person running the test.
 5. **Updates** come the same way: open the new file and tap **Update**. Your
    pairing and board stay. If the phone says the app "conflicts with an
-   existing package", the new file was signed differently (a debug test build,
-   usually): uninstall Agenda first (Settings › Apps), then install it, and
-   pair again.
+   existing package", the new file was signed differently from the one you
+   have. Don't uninstall: that deletes changes the phone hasn't sent yet, and
+   its pairing. Tell the person running the test, who will send a correctly
+   signed file.
 
 To check the file is the one you were sent: on a Mac, `shasum -a 256` followed
 by the file's path prints its SHA-256; it should match the code you got with it.
