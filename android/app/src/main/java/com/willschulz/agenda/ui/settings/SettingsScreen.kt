@@ -51,7 +51,7 @@ import com.willschulz.agenda.ui.theme.Agenda
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: AgendaViewModel) {
+fun SettingsScreen(vm: AgendaViewModel, feedback: com.willschulz.agenda.feedback.FeedbackViewModel? = null) {
     val pairing by vm.pairing.collectAsState()
     val status by vm.status.collectAsState()
     val board by vm.board.collectAsState()
@@ -132,6 +132,10 @@ fun SettingsScreen(vm: AgendaViewModel) {
                 color = p.muted,
                 modifier = Modifier.padding(top = 6.dp),
             )
+            if (feedback != null) {
+                Gap(24)
+                com.willschulz.agenda.feedback.FeedbackSettingsSection(feedback, mac)
+            }
             Gap(24)
             MeetingSettings()
             Gap(24)

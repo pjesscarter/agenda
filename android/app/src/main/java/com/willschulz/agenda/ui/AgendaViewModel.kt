@@ -62,7 +62,13 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
     private val _notices = Channel<String>(Channel.BUFFERED)
     val notices = _notices.receiveAsFlow()
 
-    fun open(screen: Screen) { _stack.value = _stack.value + screen }
+    /** Called just before a screen opens (feedback captures the screen Settings is opened from). */
+    var onOpen: ((Screen) -> Unit)? = null
+
+    fun open(screen: Screen) {
+        onOpen?.invoke(screen)
+        _stack.value = _stack.value + screen
+    }
     fun back(): Boolean {
         if (_stack.value.size <= 1) return false
         _stack.value = _stack.value.dropLast(1)
@@ -76,7 +82,7 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
 
     fun pair(raw: String) {
         val code = try {
-            PairingCode.parse(raw, allowLocalHttp = BuildConfig.DEBUG)
+            PairingCode.parse(raw, allowLocalHttp = BuildConfig.ALLOW_LOCAL_HTTP)
         } catch (error: PairingCode.Invalid) {
             _pairingState.value = PairingState.Failed(error.problem.message)
             return

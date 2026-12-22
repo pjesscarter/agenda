@@ -88,6 +88,16 @@ sharing Agenda as well, run `tailscale serve reset` in Terminal.
 - **Remote allowlist v1:** `GET /api/remote/hello`, `GET
   /api/sync/canonical-v2`, `GET /api/sync/board-order`, `POST
   /api/sync/mutations`, `GET /api/sync/results`, `GET /api/sync/conflicts`.
+  Feedback: `POST /api/remote/feedback` (a tester's note and screenshot from
+  Agenda for Android, `android_feedback.py`: JSON `{id, note, screen,
+  app_version, device_model, android_version, created_at,
+  screenshot_base64}`, capped at 6 MB (413 past it, refused before reading),
+  403 unless from a paired device, the same id kept once, 507 past 500
+  items). The local, read-only `GET /api/feedback` → `{folder, items:[…]}`
+  newest first, `GET /api/feedback/{id}` and `GET
+  /api/feedback/{id}/screenshot` are never on the remote allowlist;
+  `scripts/android-feedback.sh list|show <id>` reads the same folder without
+  the server.
   Meetings (`remote_meetings.py`): `POST /api/remote/meetings/upload`,
   `PUT /api/remote/meetings/audio`, `POST /api/remote/meetings/finish`,
   `GET /api/remote/meetings/status`, `POST /api/remote/meetings/details`.
@@ -150,11 +160,15 @@ sharing Agenda as well, run `tailscale serve reset` in Terminal.
   `mac/Agenda/scripts/assemble-app.sh`, `static/index.html` (the Other
   devices group in Settings), `static/remote_devices.js`,
   `static/vendor/qrcode-generator.js` (MIT, Kazuhiko Arase, 1.4.4,
-  unmodified; listed in `THIRD_PARTY_NOTICES.md`), `tests/test_remote_devices.py`.
+  unmodified; listed in `THIRD_PARTY_NOTICES.md`), `tests/test_remote_devices.py`,
+  `android_feedback.py`, `scripts/android-feedback.sh`, `tests/test_android_feedback.py`.
 - **Data it stores:** tables `remote_devices` (id, name, token_hash,
   created_at, last_seen_at, revoked_at) and `remote_settings` (key, value;
   `tailscale_name`), added by `db._migrate_add_remote_devices`. Neither is
-  part of iCloud sync. Revoking keeps the row.
+  part of iCloud sync. Revoking keeps the row. Feedback from paired phones
+  is kept as files in `feedback/` next to the board's database
+  (`AGENDA_FEEDBACK_DIR` overrides), one folder per item (`feedback.json`,
+  `screenshot.png`); never synced or sent anywhere.
 - **Invariants:** while the gate is closed, every request is decided by
   `request_refusal` exactly as before (same status, same message) and
   `remote_refusal` never runs; local requests are unaffected either way,

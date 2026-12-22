@@ -60,6 +60,8 @@ REMOTE_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/api/sync/mutations"),
     ("GET", "/api/sync/results"),
     ("GET", "/api/sync/conflicts"),
+    # A tester's note and screenshot (android_feedback.py), size-capped.
+    ("POST", "/api/remote/feedback"),
     # Meetings recorded on the phone (remote_meetings.py).
     ("POST", "/api/remote/meetings/upload"),
     ("PUT", "/api/remote/meetings/audio"),
