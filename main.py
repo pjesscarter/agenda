@@ -52,6 +52,7 @@ import meeting_shred
 import meeting_store
 import remote_devices
 import remote_meetings
+import shared_projects
 import suggest
 import sync_recovery
 import sync_tombstones
@@ -619,6 +620,35 @@ async def _run_quota_ingest_loop() -> None:
         await asyncio.sleep(30)
 
 
+async def _run_shared_projects_loop() -> None:
+    """Keep the shared projects on this board current (Labs, shared_projects.py).
+    Does nothing, and asks nobody anything, unless the switch is on and the
+    user has connected this Agenda to a shared one."""
+    while True:
+        await asyncio.sleep(shared_projects.POLL_SECONDS)
+        try:
+            conn = db.get_conn()
+            if features.effective_value(conn, shared_projects.KEY):
+                await _refresh_shared_projects(conn)
+        except Exception:
+            log.exception("shared projects refresh failed")
+
+
+async def _refresh_shared_projects(conn) -> None:
+    link = shared_projects.connected(conn)
+    if not link:
+        return
+    try:
+        data = await asyncio.to_thread(shared_projects.fetch, link)
+    except shared_projects.SharedError as exc:
+        if shared_projects.connected(conn) == link and shared_projects.note_error(conn, str(exc)):
+            _notify_change()
+        return
+    # Disconnected or reconnected while the answer was on its way? Drop it.
+    if shared_projects.connected(conn) == link and shared_projects.store(conn, data):
+        _notify_change()
+
+
 async def _run_stale_running_loop() -> None:
     """Clear agents' running flags that have gone quiet (db.STALE_RUNNING_HOURS)."""
     await asyncio.sleep(90)  # let the startup usage scan log recent activity first
@@ -947,6 +977,7 @@ async def lifespan(app: FastAPI):
     video_task = asyncio.create_task(_run_video_expiry_loop())
     shred_task = asyncio.create_task(_run_meeting_shred_loop())
     stale_running_task = asyncio.create_task(_run_stale_running_loop())
+    shared_task = asyncio.create_task(_run_shared_projects_loop())
 
     async def _startup_backfill():
         try:
@@ -998,7 +1029,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        for task in (backup_task, usage_task, quota_task, video_task, shred_task, stale_running_task):
+        for task in (backup_task, usage_task, quota_task, video_task, shred_task, stale_running_task, shared_task):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
@@ -2800,6 +2831,88 @@ async def remote_revoke_device(device_id: int):
     if not remote_devices.revoke_device(db.get_conn(), device_id):
         raise HTTPException(status_code=404, detail="No such paired device")
     return {"ok": True, "devices": remote_devices.list_devices(db.get_conn())}
+
+
+# ---------------------------------------------------------------------------
+# API: shared projects (Labs; shared_projects.py, docs/features/shared_projects.md).
+# Only GET /api/shared/projects is reachable from a paired device.
+# ---------------------------------------------------------------------------
+
+def _shared_conn():
+    conn = db.get_conn()
+    if not features.effective_value(conn, shared_projects.KEY):
+        raise HTTPException(status_code=404, detail="Not Found")
+    return conn
+
+
+@app.get("/api/shared/projects")
+async def shared_projects_for_member(request: Request):
+    """The shared server's answer to one member: the projects they're in."""
+    conn = _shared_conn()
+    device = request.scope.get("agenda_remote_device")
+    if not device:
+        raise HTTPException(status_code=403, detail="Only a connected Agenda can ask for shared projects.")
+    return {"schema": shared_projects.SCHEMA, "me": device,
+            "projects": shared_projects.projects_for(conn, device["id"])}
+
+
+class SharedMembers(BaseModel):
+    device_ids: list[int]
+
+
+@app.put("/api/shared/members/{project_id}")
+async def shared_set_members(project_id: int, body: SharedMembers):
+    """On the shared server: who is in a project (paired devices, by id)."""
+    try:
+        return {"members": shared_projects.set_members(_shared_conn(), project_id, body.device_ids)}
+    except shared_projects.SharedError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/shared/board")
+async def shared_board():
+    """The shared projects this board shows, as last heard from the server."""
+    return shared_projects.board(_shared_conn())
+
+
+class SharedConnection(BaseModel):
+    code: str = Field(..., max_length=4000)
+
+
+@app.put("/api/shared/connection")
+async def shared_connect(body: SharedConnection):
+    conn = _shared_conn()
+    try:
+        link = shared_projects.read_code(body.code)
+        data = await asyncio.to_thread(shared_projects.fetch, link)
+    except shared_projects.SharedError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    shared_projects.connect(conn, link, data)
+    _notify_change()
+    return shared_projects.board(conn)
+
+
+@app.delete("/api/shared/connection")
+async def shared_disconnect():
+    conn = _shared_conn()
+    shared_projects.disconnect(conn)
+    _notify_change()
+    return shared_projects.board(conn)
+
+
+class SharedRow(BaseModel):
+    row: str
+
+
+@app.put("/api/shared/rows/{stable_id}")
+async def shared_set_row(stable_id: str, body: SharedRow):
+    conn = _shared_conn()
+    try:
+        shared_projects.set_row(conn, stable_id, body.row)
+    except shared_projects.SharedError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    _notify_change()
+    return shared_projects.board(conn)
 
 
 # Feedback from a paired Android phone (android_feedback.py). Only the POST is

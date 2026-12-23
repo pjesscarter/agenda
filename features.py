@@ -123,6 +123,19 @@ FEATURES: tuple[Feature, ...] = (
         contributors=("danny-daneri",),
         tutorial="web:calendar",
     ),
+    Feature(
+        key="shared_projects",
+        label="Shared projects",
+        summary="Shows projects your group shares, from an Agenda the group runs, beside your own. "
+                "For now you can look at them but not change them, and nothing on your board is sent.",
+        kind="bool",
+        default=False,
+        scope="board",
+        stage="labs",
+        doc="shared_projects.md",
+        contributors=("pjesscarter",),
+        no_tutorial="A prototype to agree the design with; it needs a second Agenda to show anything.",
+    ),
 )
 
 

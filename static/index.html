@@ -521,6 +521,37 @@
   .remote-device-name { font-weight: 500; }
   .remote-devices li .settings-hint { flex: 1 1 auto; }
   .remote-error { color: var(--blocker-bar); }
+  /* Shared projects (Labs; static/shared_projects.js) */
+  .card.shared-card { border-top: 3px solid var(--link); }
+  .shared-card .card-title { cursor: default; }
+  .shared-meta { flex-basis: 100%; display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .shared-tag { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--link); }
+  .shared-people { display: inline-flex; padding-left: 5px; }
+  .shared-person { width: 22px; height: 22px; margin-left: -5px; border-radius: 50%; border: 2px solid var(--bg-elevated);
+    display: inline-flex; align-items: center; justify-content: center; font-size: 10px; line-height: 1; font-weight: 700; color: #fff; flex: none; }
+  .shared-card .todo { cursor: pointer; }
+  .shared-card .todo:hover { background: var(--bg-hover); }
+  .shared-card .todo-check { cursor: default; pointer-events: none; }
+  .shared-card .todo-text { cursor: pointer; background: none; border: 0; padding: 0; text-align: left; font: inherit; color: inherit; }
+  .shared-facts { grid-row: 3; grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
+    margin-top: 3px; font-size: 11px; color: var(--text-muted); }
+  .shared-facts:empty { display: none; }
+  .shared-facts .overdue, .shared-facts .due-soon { color: var(--blocker-bar); font-weight: 600; }
+  .shared-mine { padding: 0 7px; border-radius: 999px; line-height: 17px; font-weight: 600; background: var(--accent-soft); color: var(--accent); }
+  .shared-children { grid-row: 4; grid-column: 1 / -1; margin: 8px -14px -12px 10px; border-top: 1px solid var(--border-soft); }
+  .shared-empty, .shared-problem { padding: 10px 14px; font-size: 12px; color: var(--text-muted); }
+  .shared-problem { background: var(--blocker-bg); color: var(--blocker-bar); }
+  #shared-modal { margin: auto; width: min(560px, calc(100vw - 32px)); max-height: min(80vh, 720px); padding: 0;
+    border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-elevated); color: var(--text); overflow: hidden; }
+  #shared-modal[open] { display: flex; flex-direction: column; }
+  .shared-modal-body { overflow-y: auto; padding: 14px 20px 20px; font-size: 13px; line-height: 1.5; }
+  .shared-modal-body h3 { font-size: 12px; font-weight: 600; color: var(--text-muted); margin: 16px 0 6px; }
+  .shared-modal-body h3:first-child { margin-top: 0; }
+  .shared-modal-line { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+  .shared-note { display: grid; grid-template-columns: 22px 1fr; gap: 2px 10px; padding: 8px 0; border-top: 1px solid var(--border-soft); }
+  .shared-note .shared-person { margin: 0; border: 0; }
+  .shared-note-text { grid-column: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .shared-readonly { margin-top: 16px; font-size: 12px; color: var(--text-muted); }
   /* Custom style (Settings › Appearance; static/custom_style.js) */
   #setting-custom-style { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
   #setting-custom-style .custom-style-title { font-size: 12px; font-weight: 600; color: var(--text-muted); }
@@ -3553,6 +3584,7 @@
 <!-- Custom style (Settings › Appearance): adds the board's own CSS only while there is one. -->
 <script src="/static/custom_style.js"></script>
 <script src="/static/remote_devices.js"></script>
+<script src="/static/shared_projects.js"></script>
 </head>
 <body>
 <header id="topbar">
@@ -3807,6 +3839,8 @@
     <div><button id="setting-open-other-devices" class="rows-btn small" type="button">Set up…</button></div>
     <div id="setting-other-devices-panel"></div>
   </div>
+  <!-- Shared projects (Labs; static/shared_projects.js): shown while the switch is on. -->
+  <div class="settings-group" style="margin-top:20px" id="setting-shared-projects" hidden></div>
   <!-- Labs: one line here; the experiments themselves are in #labs-modal,
        so Settings stays the same length however many there are. -->
   <div class="settings-group" style="margin-top:20px" id="setting-labs" hidden>
@@ -3920,6 +3954,13 @@
   <div class="feature-doc-body" id="feature-doc-body"></div>
 </dialog>
 
+<dialog id="shared-modal" aria-labelledby="shared-title">
+  <div class="cv-modal-header">
+    <h2 id="shared-title"></h2>
+    <button id="shared-close" class="btn-icon" type="button" aria-label="Close">&#x2715;</button>
+  </div>
+  <div class="shared-modal-body" id="shared-body"></div>
+</dialog>
 <dialog id="usage-modal" aria-labelledby="usage-title">
   <div class="usage-head">
     <h2 id="usage-title">AI usage</h2>
@@ -5890,12 +5931,14 @@ function renderRow(category, projects) {
   const visible = projects.filter(p => !p.archived);
   const track = el('div', { class: 'row-track', dataset: { category } });
   for (const p of visible) track.appendChild(renderCard(p));
+  const shared = agendaFeature('shared_projects') ? SharedProjects.addCards(track, category) : 0;
+  const count = visible.length + shared;
   track.appendChild(renderAddCard(category));
   initProjectSortable(track);
   const children = category === 'top_of_mind' ? [track] : [
     el('div', { class: 'row-header' }, [
       el('div', { class: 'row-title' }, [CATEGORY_LABELS[category]]),
-      el('div', { class: 'row-count' }, [`${visible.length} project${visible.length === 1 ? '' : 's'}`]),
+      el('div', { class: 'row-count' }, [`${count} project${count === 1 ? '' : 's'}`]),
     ]),
     track,
   ];
@@ -10224,6 +10267,7 @@ async function _reloadOnce() {
       renderFeatureSettings();
     }
     if (agendaFeature('start_with_agent')) await agentStart.load();
+    await SharedProjects.load(agendaFeature('shared_projects'));
     setStatus('');
     render();
     renderPulsePanel();

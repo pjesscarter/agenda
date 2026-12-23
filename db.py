@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Iterator
 
 import custom_style
+import shared_projects
 import todo_links
 import meeting_crypto_trial
 import meeting_shred
@@ -1150,6 +1151,7 @@ def init_schema() -> None:
     _migrate_add_remote_devices(conn)
     custom_style.migrate(conn)
     todo_links.migrate(conn)
+    shared_projects.migrate(conn)
     meeting_store.migrate(conn)
     meeting_shred.migrate(conn)
     meeting_crypto_trial.migrate(conn)
