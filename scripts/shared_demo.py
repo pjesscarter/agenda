@@ -114,13 +114,13 @@ def fill() -> None:
         call(who, "PATCH", "/api/settings", {"points_enabled": False})
         call(who, "PATCH", "/api/features", {"shared_projects": True})
     call("shared", "PUT", "/api/remote/config", {"tailscale_name": NAME})
-    people = {name: call("shared", "POST", "/api/remote/devices", {"name": name}) for name in ("Avery", "Blake", "Casey")}
+    people = {name: call("shared", "POST", "/api/shared/people", {"name": name}) for name in ("Avery", "Blake", "Casey")}
     ids = {}
     for name, row, northstars, members, todos in SHARED:
         project = call("shared", "POST", "/api/projects", {"name": name, "category": row, "northstars": northstars})
         ids[name] = project["id"]
         call("shared", "PUT", f"/api/shared/members/{project['id']}",
-             {"device_ids": [people[m]["device"]["id"] for m in members]})
+             {"person_ids": [people[m]["person"]["id"] for m in members]})
         # New todos go to the top, so the last is added first.
         for text, fields, notes, children in reversed(todos):
             parent = add_todo(project["id"], text, fields, notes)

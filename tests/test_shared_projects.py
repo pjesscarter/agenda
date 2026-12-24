@@ -20,12 +20,12 @@ class SharedProjectsTests(RemoteDevicesBase):
     def setUp(self):
         super().setUp()
         with self.conn:
-            for table in ("shared_members", "shared_state", "feature_flags", "todos", "projects"):
+            for table in ("shared_members", "shared_people", "shared_state", "feature_flags", "todos", "projects"):
                 self.conn.execute(f"DELETE FROM {table}")
         self._switch(True)
         remote_devices.set_configured_name(self.conn, TS)
-        self.avery = remote_devices.add_device(self.conn, "Avery", mac="Group")
-        self.blake = remote_devices.add_device(self.conn, "Blake", mac="Group")
+        self.avery = shared_projects.add_person(self.conn, "Avery", "Group")
+        self.blake = shared_projects.add_person(self.conn, "Blake", "Group")
         self.paper = self._project("Paper", [self.avery, self.blake])
         self.grant = self._project("Grant", [self.avery])
         self.secret = self._project("Not shared", [])
@@ -40,7 +40,7 @@ class SharedProjectsTests(RemoteDevicesBase):
         self.assertEqual(status, 201)
         if members:
             status, _ = call("PUT", f"/api/shared/members/{project['id']}", LOCAL,
-                             {"device_ids": [m["device"]["id"] for m in members]})
+                             {"person_ids": [m["person"]["id"] for m in members]})
             self.assertEqual(status, 200)
         return project
 
@@ -57,11 +57,14 @@ class SharedProjectsTests(RemoteDevicesBase):
         before = call("GET", "/api/projects", LOCAL)
         self._switch(False)
         self.assertEqual(call("GET", "/api/projects", LOCAL), before)
-        self.assertEqual(self._ask(self.avery)[0], 404)
+        self.assertFalse(main._remote_mode_on())
+        self.assertEqual(self._ask(self.avery)[0], 403)
         for method, path, body in (("GET", "/api/shared/board", None), ("DELETE", "/api/shared/connection", None),
+                                   ("GET", "/api/shared/people", None), ("POST", "/api/shared/people", {"name": "Casey"}),
+                                   ("DELETE", f"/api/shared/people/{self.avery['person']['id']}", None),
                                    ("PUT", "/api/shared/connection", {"code": self.avery["code"]}),
                                    ("PUT", "/api/shared/rows/x", {"row": "x"}),
-                                   ("PUT", f"/api/shared/members/{self.paper['id']}", {"device_ids": []})):
+                                   ("PUT", f"/api/shared/members/{self.paper['id']}", {"person_ids": []})):
             with mock.patch.object(shared_projects, "fetch") as fetch:
                 self.assertEqual(call(method, path, LOCAL, body)[0], 404, path)
                 fetch.assert_not_called()
@@ -80,7 +83,7 @@ class SharedProjectsTests(RemoteDevicesBase):
         self.assertNotIn("Not shared", json.dumps(avery))
 
     def test_removed_people_get_nothing(self):
-        remote_devices.revoke_device(self.conn, self.blake["device"]["id"])
+        shared_projects.revoke_person(self.conn, self.blake["person"]["id"])
         self.assertEqual(self._ask(self.blake)[0], 403)
         _, avery = self._ask(self.avery)
         paper = next(p for p in avery["projects"] if p["name"] == "Paper")
@@ -101,16 +104,50 @@ class SharedProjectsTests(RemoteDevicesBase):
         self.assertEqual(set(answer["projects"][0]), {"stable_id", "name", "northstars", "notes", "members", "todos"})
         self.assertNotIn("private", json.dumps(answer))
 
-    def test_only_a_paired_device_may_ask_and_may_do_nothing_else(self):
+    def test_only_a_member_may_ask(self):
         self.assertEqual(call("GET", "/api/shared/projects", LOCAL)[0], 403)
         self.assertEqual(remote("/api/shared/projects", token="wrong")[0], 403)
         token = self.blake["pairing"]["token"]
         self.assertEqual(remote("/api/shared/board", token=token)[0], 403)
         self.assertEqual(remote(f"/api/shared/members/{self.grant['id']}", method="PUT", token=token,
-                                body={"device_ids": [self.blake["device"]["id"]]})[0], 403)
+                                body={"person_ids": [self.blake["person"]["id"]]})[0], 403)
 
-    def test_members_must_be_paired(self):
-        status, _ = call("PUT", f"/api/shared/members/{self.paper['id']}", LOCAL, {"device_ids": [999]})
+    def test_a_member_reaches_nothing_but_their_projects(self):
+        """A member's key is not a paired phone's: the phone's routes read and
+        change the whole board, projects they aren't in included."""
+        _, todo = call("POST", "/api/todos", LOCAL, {"project_id": self.grant["id"], "text": "Budget"})
+        uuid, revision = self.conn.execute(
+            "SELECT stable_uuid, sync_revision FROM todos WHERE id = ?", (todo["id"],)).fetchone()
+        edit = {"schema_version": 2, "mutation_id": "00000000-0000-4000-8000-000000000001", "device_id": "phone",
+                "entity_kind": "todo", "entity_id": uuid, "operation": "scalar_edit", "base_revision": revision,
+                "proposed_payload": json.dumps({"text": "Changed"})}
+        text = lambda: self.conn.execute("SELECT text FROM todos WHERE id = ?", (todo["id"],)).fetchone()[0]
+        phone = remote_devices.add_device(self.conn, "Pixel")["pairing"]["token"]
+        member = self.blake["pairing"]["token"]
+        for paired_too in (True, False):
+            with self.subTest(paired_too=paired_too):
+                for method, path in sorted(remote_devices.REMOTE_ROUTES) + [("GET", "/api/projects"), ("GET", "/api/shared/people")]:
+                    status, answer = remote(path, method=method, token=member, body=None if method == "GET" else edit)
+                    self.assertEqual((status, answer["detail"]),
+                                     (403, "Members can only see the projects shared with them."), path)
+                self.assertEqual(text(), "Budget")
+                self.assertEqual(self._ask(self.blake)[0], 200)
+            if paired_too:
+                # The same edit from the owner's phone works, so the refusal above is about who asks.
+                self.assertEqual(remote("/api/shared/projects", token=phone)[0], 403)
+                self.assertEqual(remote("/api/sync/mutations", method="POST", token=phone, body=edit)[1]["outcome"], "accept")
+                self.assertEqual(text(), "Changed")
+                with self.conn:
+                    self.conn.execute("UPDATE todos SET text = 'Budget' WHERE id = ?", (todo["id"],))
+                    self.conn.execute("DELETE FROM remote_devices")
+
+    def test_an_older_agenda_refuses_members(self):
+        """Without shared projects' own lookup, a member's key is just wrong."""
+        self.assertIsNone(remote_devices.device_for_token(self.conn, self.blake["pairing"]["token"]))
+        self.assertFalse(remote_devices.enabled(self.conn))
+
+    def test_members_must_have_a_code(self):
+        status, _ = call("PUT", f"/api/shared/members/{self.paper['id']}", LOCAL, {"person_ids": [999]})
         self.assertEqual(status, 400)
         self.assertEqual(len(self._ask(self.avery)[1]["projects"]), 2)
 
@@ -159,7 +196,7 @@ class SharedProjectsTests(RemoteDevicesBase):
     def test_fetch_says_what_went_wrong(self):
         link = shared_projects.read_code(self.avery["code"])
         for error, words in ((urllib.error.URLError("no"), "Can't reach"),
-                             (urllib.error.HTTPError("u", 403, "", {}, None), "no longer accepts"),
+                             (urllib.error.HTTPError("u", 403, "", {}, None), "turned this code down"),
                              (urllib.error.HTTPError("u", 302, "", {}, None), "had a problem")):
             with mock.patch("urllib.request.OpenerDirector.open", side_effect=error):
                 with self.assertRaisesRegex(shared_projects.SharedError, words):

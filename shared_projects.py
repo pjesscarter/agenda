@@ -1,18 +1,22 @@
 """Shared projects (Labs, prototype): see a group's projects on your own board.
 
 One Agenda, on a machine the group already runs, is the *shared server*: it
-holds only shared projects. Everyone else's Agenda connects to it with a
-pairing code from its Settings › Other devices, the way Agenda for Android
-connects to a Mac, and shows the projects they are a member of beside their
-own. This first version only reads: nothing on anyone's board is sent.
+holds only shared projects. Everyone else's Agenda connects to it with a code
+made for that person (`add_person`), and shows the projects they are a member
+of beside their own. This first version only reads: nothing on anyone's board is sent.
 
 Two roles, both here, both only while the switch `shared_projects` is on:
 
-- the shared server answers GET /api/shared/projects for a paired device with
-  the projects that device is a member of (`projects_for`), and nothing about
-  any other project;
+- the shared server answers GET /api/shared/projects for a person with the
+  projects they are a member of (`projects_for`), and nothing about any other
+  project. That's the only route their key opens (remote_devices.MEMBER_ROUTES);
 - a member's Agenda (`fetch`, `refresh`) keeps the last answer in its own
   database, so the cards still show when the server can't be reached.
+
+People are kept apart from the owner's paired devices (`remote_devices`), whose
+keys reach the whole board. They have their own table, not a mark in that one,
+so that an older Agenda opening this database refuses their keys instead of
+taking them for the owner's phone.
 
 What a member is sent is the list in `_todo` and `projects_for`, nothing else:
 not file paths, briefs, flags, planned days, rows, AI usage or meetings.
@@ -22,6 +26,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import hmac
 import json
 import os
 import sqlite3
@@ -30,6 +35,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
+import features
 import remote_devices
 
 KEY = "shared_projects"
@@ -49,8 +55,12 @@ def migrate(conn: sqlite3.Connection) -> None:
     """Idempotent. Not part of iCloud sync."""
     conn.execute(
         "CREATE TABLE IF NOT EXISTS shared_members ("
-        "project_uuid TEXT NOT NULL, device_id INTEGER NOT NULL, added_at TEXT NOT NULL, "
-        "PRIMARY KEY (project_uuid, device_id))")
+        "project_uuid TEXT NOT NULL, person_id INTEGER NOT NULL, added_at TEXT NOT NULL, "
+        "PRIMARY KEY (project_uuid, person_id))")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS shared_people ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, "
+        "created_at TEXT NOT NULL, revoked_at TEXT)")
     conn.execute("CREATE TABLE IF NOT EXISTS shared_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
 
 
@@ -62,26 +72,65 @@ def _now() -> str:
 # On the shared server
 # ---------------------------------------------------------------------------
 
-def set_members(conn: sqlite3.Connection, project_id: int, device_ids: list[int]) -> list[dict[str, Any]]:
-    """Replace a project's members with these paired devices."""
+def add_person(conn: sqlite3.Connection, name: str, server: Optional[str] = None) -> dict[str, Any]:
+    """Make a code for one person. Only its key's hash is stored."""
+    try:
+        name, token, payload = remote_devices.new_pairing(conn, name, server)
+    except ValueError as exc:
+        raise SharedError(str(exc))
+    with conn:
+        cur = conn.execute("INSERT INTO shared_people (name, token_hash, created_at) VALUES (?, ?, ?)",
+                           (name, remote_devices.hash_token(token), _now()))
+    return {"person": {"id": cur.lastrowid, "name": name}, "pairing": payload,
+            "code": remote_devices.pairing_code(payload)}
+
+
+def list_people(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    return [{"id": r["id"], "name": r["name"]} for r in conn.execute(
+        "SELECT id, name FROM shared_people WHERE revoked_at IS NULL ORDER BY name COLLATE NOCASE, id")]
+
+
+def revoke_person(conn: sqlite3.Connection, person_id: int) -> bool:
+    with conn:
+        cur = conn.execute("UPDATE shared_people SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
+                           (_now(), person_id))
+    return cur.rowcount > 0
+
+
+def person_for_token(conn: sqlite3.Connection, token: str) -> Optional[sqlite3.Row]:
+    wanted = remote_devices.hash_token(token)
+    match = None
+    for row in conn.execute("SELECT * FROM shared_people WHERE revoked_at IS NULL"):
+        if hmac.compare_digest(row["token_hash"], wanted):
+            match = row
+    return match
+
+
+def serving(conn: sqlite3.Connection) -> bool:
+    """Whether people may ask this Agenda: the switch is on, its Tailscale
+    name is saved and somebody has a code."""
+    return bool(features.effective_value(conn, KEY) and remote_devices.configured_name(conn) and list_people(conn))
+
+
+def set_members(conn: sqlite3.Connection, project_id: int, person_ids: list[int]) -> list[dict[str, Any]]:
+    """Replace a project's members with these people."""
     row = conn.execute("SELECT stable_uuid FROM projects WHERE id = ? AND sync_deleted_at IS NULL",
                        (project_id,)).fetchone()
     if row is None:
         raise SharedError("There's no such project.")
-    paired = {d["id"] for d in remote_devices.list_devices(conn)}
-    if not set(device_ids) <= paired:
-        raise SharedError("Only people who are connected to this Agenda can be members.")
+    if not set(person_ids) <= {p["id"] for p in list_people(conn)}:
+        raise SharedError("Only people who have a code for this Agenda can be members.")
     with conn:
         conn.execute("DELETE FROM shared_members WHERE project_uuid = ?", (row["stable_uuid"],))
-        conn.executemany("INSERT INTO shared_members (project_uuid, device_id, added_at) VALUES (?, ?, ?)",
-                         [(row["stable_uuid"], d, _now()) for d in sorted(set(device_ids))])
+        conn.executemany("INSERT INTO shared_members (project_uuid, person_id, added_at) VALUES (?, ?, ?)",
+                         [(row["stable_uuid"], d, _now()) for d in sorted(set(person_ids))])
     return _members(conn, row["stable_uuid"])
 
 
 def _members(conn: sqlite3.Connection, project_uuid: str) -> list[dict[str, Any]]:
     return [{"id": r["id"], "name": r["name"]} for r in conn.execute(
-        "SELECT d.id, d.name FROM shared_members m JOIN remote_devices d ON d.id = m.device_id "
-        "WHERE m.project_uuid = ? AND d.revoked_at IS NULL ORDER BY d.name COLLATE NOCASE, d.id",
+        "SELECT p.id, p.name FROM shared_members m JOIN shared_people p ON p.id = m.person_id "
+        "WHERE m.project_uuid = ? AND p.revoked_at IS NULL ORDER BY p.name COLLATE NOCASE, p.id",
         (project_uuid,))]
 
 
@@ -115,14 +164,14 @@ def _todo(row: sqlite3.Row, uuids: dict[int, str]) -> dict[str, Any]:
     }
 
 
-def projects_for(conn: sqlite3.Connection, device_id: int) -> list[dict[str, Any]]:
-    """The projects this paired device is a member of, and only those."""
+def projects_for(conn: sqlite3.Connection, person_id: int) -> list[dict[str, Any]]:
+    """The projects this person is a member of, and only those."""
     since = (datetime.now(timezone.utc) - timedelta(days=DAYS_DONE_SHOWN)).isoformat()
     out = []
     for p in conn.execute(
             "SELECT p.* FROM projects p JOIN shared_members m ON m.project_uuid = p.stable_uuid "
-            "WHERE m.device_id = ? AND p.archived = 0 AND p.sync_deleted_at IS NULL "
-            "ORDER BY p.name COLLATE NOCASE, p.id", (device_id,)).fetchall():
+            "WHERE m.person_id = ? AND p.archived = 0 AND p.sync_deleted_at IS NULL "
+            "ORDER BY p.name COLLATE NOCASE, p.id", (person_id,)).fetchall():
         rows = conn.execute(
             "SELECT * FROM todos WHERE project_id = ? AND sync_deleted_at IS NULL "
             "AND (completed = 0 OR completed_at >= ?) "
@@ -194,7 +243,7 @@ def fetch(link: dict[str, str]) -> dict[str, Any]:
             raw = answer.read(MAX_ANSWER_BYTES + 1)
     except urllib.error.HTTPError as err:
         if err.code in (401, 403):
-            raise SharedError("The shared server no longer accepts this code. Ask for a new one.")
+            raise SharedError("The shared server turned this code down. Ask whoever runs it if sharing is on, or for a new code.")
         raise SharedError("Shared projects aren't turned on there." if err.code == 404
                           else f"The shared server had a problem ({err.code}).")
     except (OSError, ValueError):

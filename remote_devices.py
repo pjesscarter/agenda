@@ -45,7 +45,7 @@ import time
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 SYNC_SCHEMA = 2
 PAIRING_VERSION = 1
@@ -68,7 +68,10 @@ REMOTE_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/api/remote/meetings/finish"),
     ("GET", "/api/remote/meetings/status"),
     ("POST", "/api/remote/meetings/details"),
-    # The shared projects this device is a member of (shared_projects.py).
+})
+# All that a member of a shared project may call (shared_projects.py). Members
+# are other people, so they never get REMOTE_ROUTES, which reach the whole board.
+MEMBER_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/shared/projects"),
 })
 
@@ -242,6 +245,19 @@ def pairing_code(payload: dict[str, Any]) -> str:
 def add_device(conn: sqlite3.Connection, name: str, mac: Optional[str] = None) -> dict[str, Any]:
     """Pair a device: store only its token's hash; return the token once,
     inside the pairing payload, its QR text and its copyable code."""
+    name, token, payload = new_pairing(conn, name, mac)
+    with conn:
+        cur = conn.execute(
+            "INSERT INTO remote_devices (name, token_hash, created_at) VALUES (?, ?, ?)",
+            (name, hash_token(token), _now()))
+    row = conn.execute("SELECT * FROM remote_devices WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return {"device": _device(row), "pairing": payload,
+            "qr_text": json.dumps(payload, separators=(",", ":"), ensure_ascii=False),
+            "code": pairing_code(payload)}
+
+
+def new_pairing(conn: sqlite3.Connection, name: str, mac: Optional[str] = None) -> tuple[str, str, dict[str, Any]]:
+    """A checked name, a fresh token and the pairing payload. Stores nothing."""
     name = " ".join((name or "").split())[:DEVICE_NAME_MAX]
     if not name:
         raise ValueError("Give the device a name, like “Pixel”.")
@@ -249,16 +265,7 @@ def add_device(conn: sqlite3.Connection, name: str, mac: Optional[str] = None) -
     if not host:
         raise ValueError("Set this Mac's Tailscale name first.")
     token = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii").rstrip("=")
-    now = _now()
-    with conn:
-        cur = conn.execute(
-            "INSERT INTO remote_devices (name, token_hash, created_at) VALUES (?, ?, ?)",
-            (name, hash_token(token), now))
-    row = conn.execute("SELECT * FROM remote_devices WHERE id = ?", (cur.lastrowid,)).fetchone()
-    payload = {"v": PAIRING_VERSION, "url": f"https://{host}", "token": token, "mac": mac or mac_name()}
-    return {"device": _device(row), "pairing": payload,
-            "qr_text": json.dumps(payload, separators=(",", ":"), ensure_ascii=False),
-            "code": pairing_code(payload)}
+    return name, token, {"v": PAIRING_VERSION, "url": f"https://{host}", "token": token, "mac": mac or mac_name()}
 
 
 def revoke_device(conn: sqlite3.Connection, device_id: int) -> bool:
@@ -332,11 +339,12 @@ failures = _Failures()
 # ---------------------------------------------------------------------------
 
 class Decision:
-    """Outcome of remote_refusal: status 0 means accepted (device is set)."""
-    __slots__ = ("status", "reason", "device")
+    """Outcome of remote_refusal: status 0 means accepted (device or member is set)."""
+    __slots__ = ("status", "reason", "device", "member")
 
-    def __init__(self, status: int, reason: str = "", device: Optional[sqlite3.Row] = None):
-        self.status, self.reason, self.device = status, reason, device
+    def __init__(self, status: int, reason: str = "", device: Optional[sqlite3.Row] = None,
+                 member: Optional[sqlite3.Row] = None):
+        self.status, self.reason, self.device, self.member = status, reason, device, member
 
 
 def looks_proxied(headers) -> bool:
@@ -351,8 +359,11 @@ def bearer(authorization: Optional[str]) -> str:
 
 
 def remote_refusal(conn: sqlite3.Connection, *, method: str, path: str, host_name: str,
-                   peer: Optional[str], headers) -> Decision:
-    """Decide a remote request (remote access is known to be open)."""
+                   peer: Optional[str], headers,
+                   member_for_token: Optional[Callable[[sqlite3.Connection, str], Optional[sqlite3.Row]]] = None,
+                   ) -> Decision:
+    """Decide a remote request (remote access is known to be open).
+    member_for_token finds a shared project's member (shared_projects.py)."""
     if peer not in LOOPBACK_PEERS:
         return Decision(403, "Agenda answers other devices only through Tailscale on this Mac.")
     expected = configured_name(conn)
@@ -362,6 +373,12 @@ def remote_refusal(conn: sqlite3.Connection, *, method: str, path: str, host_nam
         return Decision(403, "Agenda answers other devices only from the Agenda app, not a web page.")
     token = bearer(headers.get("authorization"))
     device = device_for_token(conn, token) if token else None
+    if device is None and token and member_for_token:
+        member = member_for_token(conn, token)
+        if member is not None:
+            if (method.upper(), path) not in MEMBER_ROUTES:
+                return Decision(403, "Members can only see the projects shared with them.")
+            return Decision(0, member=member)
     if device is None:
         slow = failures.add()
         if slow:

@@ -45,13 +45,16 @@ the shared projects.
 - **Try it:** `scripts/shared-demo.sh` runs a shared server and two people's
   boards on this Mac, with example data and without Tailscale.
 - **Two roles:** the *shared server* is an ordinary Agenda with the switch
-  on, a Tailscale name saved, and one paired device per person (Settings ›
-  Other devices); the device's name is the person's name. A *member's* Agenda
-  connects with that device's code.
+  on, a Tailscale name saved, and one code per person (`POST
+  /api/shared/people`; no screen for it yet). A *member's* Agenda connects
+  with that code. People aren't paired devices: a paired device is the
+  owner's own phone and reaches the whole board.
 - **API, shared server:** `GET /api/shared/projects` (on
-  `remote_devices.REMOTE_ROUTES`; 403 unless from a paired device) →
+  `remote_devices.MEMBER_ROUTES`; 403 without a member's key) →
   `{schema, me, projects}`; `PUT /api/shared/members/{project_id}
-  {"device_ids": […]}` (local only) sets a project's members.
+  {"person_ids": […]}` sets a project's members; `GET`/`POST
+  /api/shared/people` and `DELETE /api/shared/people/{id}` list, add and
+  remove people (all local only).
 - **API, member (all local only):** `GET /api/shared/board`, `PUT
   /api/shared/connection {"code"}`, `DELETE /api/shared/connection`, `PUT
   /api/shared/rows/{stable_id} {"row"}`. All are 404 with the switch off.
@@ -67,12 +70,14 @@ the shared projects.
   `features.py`, `mac/Agenda/scripts/assemble-app.sh`,
   `scripts/shared-demo.sh`, `scripts/shared_demo.py`,
   `tests/test_shared_projects.py`
-- **Data it stores:** `shared_members` (shared server) and `shared_state`
+- **Data it stores:** `shared_people` (key hashes only) and `shared_members`
+  (shared server) and `shared_state`
   (member: the connection with its key, the last answer, chosen rows).
-  Neither is part of iCloud sync. The key is in the database, and so in its
+  None is part of iCloud sync. The key is in the database, and so in its
   backups; a finished version should use the Keychain.
-- **Invariants:** a device is never told about a project it isn't a member
-  of. Text from the server is shown only as text. The key never reaches the
+- **Invariants:** a member is never told about a project they aren't in, and
+  their key opens no route but `GET /api/shared/projects`. An older Agenda
+  opening the same database refuses their key. Text from the server is shown only as text. The key never reaches the
   page. With the switch off, nothing is asked, shown or answered.
 - **Off test:** `test_shared_projects_off_unchanged` in
   `tests/test_shared_projects.py`

@@ -1110,7 +1110,8 @@ def request_refusal(method: str, host: Optional[str], origin: Optional[str]) -> 
 
 def _remote_mode_on() -> bool:
     try:
-        return remote_devices.enabled(db.get_conn())
+        conn = db.get_conn()
+        return remote_devices.enabled(conn) or shared_projects.serving(conn)
     except sqlite3.Error:
         return False
 
@@ -1124,17 +1125,20 @@ async def _refuse_other_sites(request: Request, call_next):
     Tailscale name saved and a device paired; remote_devices.enabled), a
     request that isn't addressed to this Mac, or that came through a proxy,
     may instead be a paired device reaching Agenda through tailscale serve:
-    remote_devices.remote_refusal decides it. Until then, and for every local
+    remote_devices.remote_refusal decides it. Shared projects (Labs) open it
+    too, for their members and one route (shared_projects.serving). Until then, and for every local
     request, this is exactly the check above."""
     host = request.headers.get("host")
     reason = request_refusal(request.method, host, request.headers.get("origin"))
     host_is_local = host is None or _host_name(host) in LOCAL_HOSTS
     maybe_remote = (not host_is_local) or (reason is None and remote_devices.looks_proxied(request.headers))
     if maybe_remote and _remote_mode_on():
+        conn = db.get_conn()
         decision = remote_devices.remote_refusal(
-            db.get_conn(), method=request.method, path=request.url.path,
+            conn, method=request.method, path=request.url.path,
             host_name=_host_name(host or ""), peer=request.client.host if request.client else None,
-            headers=request.headers)
+            headers=request.headers,
+            member_for_token=shared_projects.person_for_token if shared_projects.serving(conn) else None)
         if decision.status:
             # The reason and path only: never headers, which hold the token.
             log.info("remote request refused (%d): %s %s", decision.status, request.method, request.url.path)
@@ -1142,7 +1146,10 @@ async def _refuse_other_sites(request: Request, call_next):
             if decision.status == 429:
                 await asyncio.sleep(1)
             return JSONResponse(status_code=decision.status, content={"detail": decision.reason}, headers=headers)
-        request.scope["agenda_remote_device"] = {"id": decision.device["id"], "name": decision.device["name"]}
+        if decision.member is not None:
+            request.scope["agenda_shared_member"] = {"id": decision.member["id"], "name": decision.member["name"]}
+        else:
+            request.scope["agenda_remote_device"] = {"id": decision.device["id"], "name": decision.device["name"]}
         return await call_next(request)
     if reason:
         return JSONResponse(status_code=403, content={"detail": reason})
@@ -2835,7 +2842,8 @@ async def remote_revoke_device(device_id: int):
 
 # ---------------------------------------------------------------------------
 # API: shared projects (Labs; shared_projects.py, docs/features/shared_projects.md).
-# Only GET /api/shared/projects is reachable from a paired device.
+# Only GET /api/shared/projects is reachable from outside this Mac, and only
+# with a member's key; a member's key reaches nothing else.
 # ---------------------------------------------------------------------------
 
 def _shared_conn():
@@ -2849,22 +2857,51 @@ def _shared_conn():
 async def shared_projects_for_member(request: Request):
     """The shared server's answer to one member: the projects they're in."""
     conn = _shared_conn()
-    device = request.scope.get("agenda_remote_device")
-    if not device:
+    member = request.scope.get("agenda_shared_member")
+    if not member:
         raise HTTPException(status_code=403, detail="Only a connected Agenda can ask for shared projects.")
-    return {"schema": shared_projects.SCHEMA, "me": device,
-            "projects": shared_projects.projects_for(conn, device["id"])}
+    return {"schema": shared_projects.SCHEMA, "me": member,
+            "projects": shared_projects.projects_for(conn, member["id"])}
+
+
+class SharedPerson(BaseModel):
+    name: str
+
+
+@app.get("/api/shared/people")
+async def shared_people():
+    return {"people": shared_projects.list_people(_shared_conn())}
+
+
+@app.post("/api/shared/people")
+async def shared_add_person(body: SharedPerson):
+    """On the shared server: a code for one person. It's in this response and nowhere else."""
+    conn = _shared_conn()
+    try:
+        server = await asyncio.to_thread(remote_devices.mac_name)
+        result = shared_projects.add_person(conn, body.name, server)
+    except shared_projects.SharedError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@app.delete("/api/shared/people/{person_id}")
+async def shared_remove_person(person_id: int):
+    conn = _shared_conn()
+    if not shared_projects.revoke_person(conn, person_id):
+        raise HTTPException(status_code=404, detail="No such person")
+    return {"people": shared_projects.list_people(conn)}
 
 
 class SharedMembers(BaseModel):
-    device_ids: list[int]
+    person_ids: list[int]
 
 
 @app.put("/api/shared/members/{project_id}")
 async def shared_set_members(project_id: int, body: SharedMembers):
-    """On the shared server: who is in a project (paired devices, by id)."""
+    """On the shared server: who is in a project (people, by id)."""
     try:
-        return {"members": shared_projects.set_members(_shared_conn(), project_id, body.device_ids)}
+        return {"members": shared_projects.set_members(_shared_conn(), project_id, body.person_ids)}
     except shared_projects.SharedError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
